@@ -10,6 +10,7 @@ dev:
     - http Builders checks its options before checking the node is active, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotActive
     - http Builders rejects an unknown builder status filter with ErrInvalidOptions, as every node answers 400 to it
   - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML
+  - fix ePBS proposal validation so no Eth-Builder-Url or execution_payment skips the minimum bid; keep self-built execution values; VersionedEPBSProposal.Value() no longer returns nil; add VersionedEPBSProposal.ExecutionPayloadBid()
 
 0.30.3:
  - stop bounding all post response sizes and only filter for new epbs endpoints 
