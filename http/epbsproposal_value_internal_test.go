@@ -103,6 +103,13 @@ func TestValidateEPBSProposalExecutionValueUnknownAndSelfBuild(t *testing.T) {
 			url:      "https://duplicate.example",
 		},
 		{
+			name:     "SharedBuilderURLWithoutPaymentChecksValue",
+			proposal: epbsProposalWithBid(1, 10, 0, 11_000_000_000),
+			config:   duplicateURLs,
+			url:      "https://duplicate.example",
+			err:      "execution payload value does not match bid",
+		},
+		{
 			name:     "UnmatchedBuilderURLWithoutPaymentKeepsValue",
 			proposal: epbsProposalWithBid(1, 10, 0, 10_000_000_000),
 			config:   &gloas.BuilderConfig{MinBid: 10},
