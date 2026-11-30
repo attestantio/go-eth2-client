@@ -83,9 +83,10 @@ func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.Submit
 	}
 
 	// The limit is checked after the entries because it may need a spec fetch.
-	// It is MAX_BUILDER_ENTRIES times the proposer lookahead length, which
-	// proposerPreferencesLimit returns, compared by division so the product
-	// cannot overflow.
+	// beacon-APIs (apis/validator/builder_preferences.yaml) bounds the request at
+	// MAX_BUILDER_ENTRIES * (MIN_SEED_LOOKAHEAD + 1) * SLOTS_PER_EPOCH, 4096 on
+	// mainnet.  proposerPreferencesLimit returns the lookahead length, and the
+	// comparison divides so the product cannot overflow.
 	if (uint64(len(opts.Entries))+gloas.MaxBuilderEntries-1)/gloas.MaxBuilderEntries > s.proposerPreferencesLimit(ctx) {
 		return errors.Join(errors.New("too many builder preferences entries"), client.ErrInvalidOptions)
 	}
