@@ -72,7 +72,7 @@ func (s *Service) EpochFromStateID(ctx context.Context, stateID string) (phase0.
 			return 0, errors.Join(errors.New("failed to obtain finality for finalized epoch"), err)
 		}
 
-		epoch = response.Data.Justified.Epoch
+		epoch = response.Data.Finalized.Epoch
 	case stateID == "head":
 		return 0, errors.New("epoch from head not implemented")
 	case strings.HasPrefix(stateID, "0x"):
