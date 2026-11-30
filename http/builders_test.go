@@ -285,6 +285,16 @@ func TestBuildersOpts(t *testing.T) {
 
 	_, err = provider.Builders(context.Background(), &api.BuildersOpts{})
 	require.ErrorIs(t, err, client.ErrInvalidOptions)
+
+	// Every node answers 400 to "unknown", which String() also returns for an out-of-range status.
+	for _, status := range []apiv1.BuilderStatus{apiv1.BuilderStatusUnknown, apiv1.BuilderStatus(9)} {
+		_, err = provider.Builders(context.Background(), &api.BuildersOpts{
+			State:           "head",
+			BuilderStatuses: []apiv1.BuilderStatus{apiv1.BuilderStatusActive, status},
+		})
+		require.ErrorIs(t, err, client.ErrInvalidOptions)
+		require.ErrorContains(t, err, "builder status 1 is not pending, active or exited")
+	}
 	require.Empty(t, body)
 }
 

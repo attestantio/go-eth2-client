@@ -40,7 +40,10 @@ func TestBuilderStatus(t *testing.T) {
 	require.Equal(t, "unknown", api.BuilderStatus(-1).String())
 
 	var notAString api.BuilderStatus
-	require.EqualError(t, json.Unmarshal([]byte(`1`), &notAString), "unrecognised builder status 1")
+	err := json.Unmarshal([]byte(`1`), &notAString)
+	require.ErrorContains(t, err, "invalid builder status 1")
+	var typeErr *json.UnmarshalTypeError
+	require.ErrorAs(t, err, &typeErr)
 
 	var decoded api.BuilderStatus
 	require.NoError(t, json.Unmarshal([]byte(`"ACTIVE"`), &decoded))

@@ -57,6 +57,13 @@ func (s *Service) Builders(ctx context.Context,
 		return nil, errors.Join(errors.New("no state specified"), client.ErrInvalidOptions)
 	}
 
+	// Every node rejects "unknown", the String() of the zero and out-of-range statuses.
+	for i, status := range opts.BuilderStatuses {
+		if status.String() == "unknown" {
+			return nil, errors.Join(fmt.Errorf("builder status %d is not pending, active or exited", i), client.ErrInvalidOptions)
+		}
+	}
+
 	// Check the node after the options. A caller bug must not look like an
 	// inactive node, or multi fails over and deactivates a healthy client.
 	if err := s.assertIsActive(ctx); err != nil {

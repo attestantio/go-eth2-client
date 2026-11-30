@@ -25,8 +25,8 @@ type BuilderStatus int
 const (
 	// BuilderStatusUnknown means no information can be found about the builder.
 	// It is the zero value and not part of the beacon-APIs BuilderStatus enum, so
-	// Builder decoding rejects it as "status missing", and Builders sends it as the
-	// filter string "unknown" if a caller passes it.
+	// Builder decoding rejects it as "status missing", and Builders rejects it as a
+	// filter with ErrInvalidOptions.
 	BuilderStatusUnknown BuilderStatus = iota
 	// BuilderStatusPending means the builder has not exited and is not yet active.
 	BuilderStatusPending
@@ -52,7 +52,9 @@ func (v BuilderStatus) MarshalJSON() ([]byte, error) {
 func (v *BuilderStatus) UnmarshalJSON(input []byte) error {
 	// Decode the string first, so escaped letters compare as the letters they encode.
 	var status string
-	_ = json.Unmarshal(input, &status)
+	if err := json.Unmarshal(input, &status); err != nil {
+		return fmt.Errorf("invalid builder status %s: %w", string(input), err)
+	}
 
 	switch strings.ToLower(status) {
 	case "unknown":
