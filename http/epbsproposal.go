@@ -280,10 +280,11 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 	// entry's floor is never paired with another's cap.
 	//
 	// The reported value is checkable against the bid when the URL names
-	// exactly one entry, or when there is no execution payment and so no cap to
-	// resolve.
+	// exactly one entry, whose cap valuePaymentCap holds, or when there is no
+	// execution payment and so no cap to resolve.
 	policies := []bidPolicy{{minBid: config.MinBid, maxPayment: maxConfiguredExecutionPayment(config)}}
 	checkable := bid.ExecutionPayment == 0
+	valuePaymentCap := phase0.Gwei(0)
 	if builderURL != "" {
 		// The header is the node's to choose, so a URL that names no entry
 		// leaves the bid on the config-wide policy rather than unchecked.
@@ -292,7 +293,10 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 			for _, entry := range entries {
 				policies = append(policies, bidPolicy{minBid: entry.MinBid, maxPayment: entry.MaxExecutionPayment})
 			}
-			checkable = checkable || len(entries) == 1
+			if len(entries) == 1 {
+				checkable = true
+				valuePaymentCap = entries[0].MaxExecutionPayment
+			}
 		}
 	}
 
@@ -321,10 +325,7 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 	// the payment the proposer actually collects.  Both ends of that bracket
 	// are bound to the signed bid, so a value inside it is accepted rather than
 	// failing the proposal over a reading of an ambiguous sentence.
-	//
-	// A checkable bid has one policy, or no payment for a cap to limit, so the
-	// first policy's cap gives the upper bound.
-	payment := min(bid.ExecutionPayment, policies[0].maxPayment)
+	payment := min(bid.ExecutionPayment, valuePaymentCap)
 	gwei := big.NewInt(1_000_000_000)
 	low := new(big.Int).Mul(value, gwei)
 	high := new(big.Int).Add(value, new(big.Int).SetUint64(uint64(payment)))
