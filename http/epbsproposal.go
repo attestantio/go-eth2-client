@@ -238,7 +238,14 @@ func (s *Service) builderIndexSelfBuild(ctx context.Context) (gloas.BuilderIndex
 // cover its builder.  The bid carries a builder index rather than a public key,
 // so an entry's builder_pubkeys cannot be checked here.
 //
-// A reported value that cannot be checked against the signed bid is cleared --
+// The node chooses Eth-Builder-Url, so it chooses which entries' minimums apply.
+// beacon-APIs applies the top-level min_bid to p2p bids and an entry's min_bid
+// to the bid its own request returns, and an entry's may sit below the top-level
+// one.  A node that labels a p2p bid with the URL of one such entry holds the bid
+// to that entry's lower minimum.
+//
+// Except for a self-build's, a reported value that cannot be checked against the
+// signed bid is cleared --
 // from the typed field and from the response metadata alike -- so a caller
 // ranking proposals never treats an unverified number as a verified one.
 func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
@@ -263,7 +270,7 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 		// A self-build's bid commits to no value, so nothing in the block can
 		// confirm or contradict the reported one, and that figure is the only
 		// signal of what the block is worth.  It is kept unchecked: clearing it
-		// would make every self-built proposal unrankable.
+		// would rank every self-built proposal at its consensus value alone.
 		return nil
 	}
 
