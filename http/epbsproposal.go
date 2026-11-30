@@ -36,7 +36,7 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// maxProposalValueDigits bounds the length of a value header before it is
+// maxProposalValueDigits bounds the length of a reported value before it is
 // parsed.  The total supply of ether is under 10^27 wei, so 40 digits leaves
 // generous room for any real value while keeping a hostile one cheap to reject.
 const maxProposalValueDigits = 40
@@ -315,10 +315,6 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 		return nil
 	}
 
-	if proposal.ExecutionValue == nil {
-		return nil
-	}
-
 	// beacon-APIs calls the reported value "the total value of the builder bid"
 	// without saying whether the execution payment is part of that total.
 	// Prysm reports the bid value alone; the wording equally admits value plus
@@ -330,8 +326,33 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 	low := new(big.Int).Mul(value, gwei)
 	high := new(big.Int).Add(value, new(big.Int).SetUint64(uint64(payment)))
 	high.Mul(high, gwei)
-	if proposal.ExecutionValue.Cmp(low) < 0 || proposal.ExecutionValue.Cmp(high) > 0 {
-		return errors.Join(errors.New("execution payload value does not match bid"), client.ErrInconsistentResult)
+	mismatch := errors.Join(errors.New("execution payload value does not match bid"), client.ErrInconsistentResult)
+	outsideBid := func(reported *big.Int) bool {
+		return reported.Cmp(low) < 0 || reported.Cmp(high) > 0
+	}
+	if proposal.ExecutionValue != nil && outsideBid(proposal.ExecutionValue) {
+		return mismatch
+	}
+
+	// The node may send the value as a header, a JSON body key, or both, and
+	// Metadata passes every copy on, so each copy it sends is held to the range
+	// on its own.  Either may be absent.  Checking only one would let a node
+	// hand callers an out-of-range figure through the other.
+	for key, raw := range metadata {
+		if !isExecutionValueKey(key) {
+			continue
+		}
+		text, isString := raw.(string)
+		if !isString {
+			return errors.Join(fmt.Errorf("%s is not a string", key), client.ErrInconsistentResult)
+		}
+		reported, err := parseProposalValue(key, text)
+		if err != nil {
+			return errors.Join(err, client.ErrInconsistentResult)
+		}
+		if outsideBid(reported) {
+			return mismatch
+		}
 	}
 
 	return nil
@@ -351,13 +372,19 @@ type bidPolicy struct {
 // unchecked.
 func clearExecutionValue(proposal *api.VersionedEPBSProposal, metadata map[string]any) {
 	proposal.ExecutionValue = nil
-	delete(metadata, "execution_payload_value")
 
 	for key := range metadata {
-		if strings.EqualFold(key, "Eth-Execution-Payload-Value") {
+		if isExecutionValueKey(key) {
 			delete(metadata, key)
 		}
 	}
+}
+
+// isExecutionValueKey reports whether a Metadata key holds a copy of the
+// reported execution value: the header or the JSON body key, in any case.
+// Metadata merges both, so a body key can carry either name.
+func isExecutionValueKey(key string) bool {
+	return strings.EqualFold(key, "Eth-Execution-Payload-Value") || strings.EqualFold(key, "execution_payload_value")
 }
 
 // maxConfiguredExecutionPayment returns the largest execution payment any entry
@@ -687,30 +714,40 @@ func populateEPBSProposalValuesFromHeaders(proposal *api.VersionedEPBSProposal,
 			continue
 		}
 
-		// Bound the input before parsing it.  big.Int.SetString is quadratic in
-		// the length of its input, and this is a response header, so its length
-		// is chosen by the node: a multi-megabyte value takes minutes to parse,
-		// and it is parsed after the request's own deadline has been released,
-		// so no caller timeout interrupts it.  A block's worth of wei needs 30
-		// digits at the very most, well inside this.
-		if len(v) > maxProposalValueDigits {
-			return fmt.Errorf("proposal header %s has %d digits; more than the %d a value can need",
-				k, len(v), maxProposalValueDigits)
-		}
-
-		value, isValid := new(big.Int).SetString(v, 10)
-		if !isValid {
-			return fmt.Errorf("proposal header %s %s not a valid integer", k, v)
-		}
-
-		if value.Sign() < 0 {
-			return fmt.Errorf("proposal header %s %s is negative", k, v)
+		value, err := parseProposalValue("proposal header "+k, v)
+		if err != nil {
+			return err
 		}
 
 		*target = value
 	}
 
 	return nil
+}
+
+// parseProposalValue parses a value in wei that the node reported, named by
+// name in any error.
+func parseProposalValue(name string, v string) (*big.Int, error) {
+	// Bound the input before parsing it.  big.Int.SetString is quadratic in the
+	// length of its input, and the node chooses that length: a multi-megabyte
+	// value can take minutes to parse, and it is parsed after the request's own
+	// deadline has been released, so no caller timeout interrupts it.  A block's
+	// worth of wei needs 30 digits at the very most, well inside this.
+	if len(v) > maxProposalValueDigits {
+		return nil, fmt.Errorf("%s is %d characters long; more than the %d a value can need",
+			name, len(v), maxProposalValueDigits)
+	}
+
+	value, isValid := new(big.Int).SetString(v, 10)
+	if !isValid {
+		return nil, fmt.Errorf("%s %s not a valid integer", name, v)
+	}
+
+	if value.Sign() < 0 {
+		return nil, fmt.Errorf("%s %s is negative", name, v)
+	}
+
+	return value, nil
 }
 
 // epbsPayloadIncludedFromHeaders reads the payload-inclusion flag from the

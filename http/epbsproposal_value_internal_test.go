@@ -15,6 +15,7 @@ package http
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	client "github.com/attestantio/go-eth2-client"
@@ -386,6 +387,188 @@ func TestValidateEPBSProposalExecutionValueUnknownAndSelfBuild(t *testing.T) {
 			if value != nil {
 				require.Contains(t, metadata, "Eth-Execution-Payload-Value")
 			}
+		})
+	}
+}
+
+// TestValidateEPBSProposalExecutionValueChecksBodyValue covers the JSON body's
+// execution_payload_value, which reaches Metadata separately from the header and
+// is held to the same range against the bid.
+func TestValidateEPBSProposalExecutionValueChecksBodyValue(t *testing.T) {
+	direct := &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{
+		{URL: []byte("https://direct.example"), MaxExecutionPayment: 3},
+	}}
+	shared := &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{
+		{URL: []byte("https://shared.example"), MaxExecutionPayment: 2},
+		{URL: []byte("https://shared.example"), MaxExecutionPayment: 3},
+	}}
+	tests := []struct {
+		name     string
+		proposal *api.VersionedEPBSProposal
+		config   *gloas.BuilderConfig
+		url      string
+		key      string
+		body     any
+		err      string
+		cleared  bool
+	}{
+		{
+			name:     "BodyOnlyInsideBidKept",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "10000000000",
+		},
+		{
+			name:     "BodyOnlyAboveBidRejected",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "11000000000",
+			err:      "execution payload value does not match bid",
+		},
+		// The header is checked on its own when the body has no value.
+		{
+			name:     "HeaderOnlyBelowBidRejected",
+			proposal: epbsProposalWithBid(1, 10, 0, 9_000_000_000),
+			config:   &gloas.BuilderConfig{},
+			err:      "execution payload value does not match bid",
+		},
+		{
+			name:     "BodyOnlyBelowBidRejected",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "9000000000",
+			err:      "execution payload value does not match bid",
+		},
+		{
+			name:     "BodyOutsideBidWithHeaderInsideRejected",
+			proposal: epbsProposalWithBid(1, 10, 0, 10_000_000_000),
+			config:   &gloas.BuilderConfig{},
+			body:     "11000000000",
+			err:      "execution payload value does not match bid",
+		},
+		// Within the cap, Prysm reports the bid value and the other clients on the
+		// devnet value plus payment.  Both ends of the range are accepted, so the
+		// header and body may differ.
+		{
+			name:     "BodyAndHeaderDifferInsideBidKept",
+			proposal: epbsProposalWithBid(1, 2, 3, 2_000_000_000),
+			config:   direct,
+			url:      "https://direct.example",
+			body:     "5000000000",
+		},
+		{
+			name:     "BodyAboveCapRejected",
+			proposal: epbsProposalWithoutValue(1, 2, 4),
+			config:   direct,
+			url:      "https://direct.example",
+			body:     "6000000000",
+			err:      "execution payload value does not match bid",
+		},
+		{
+			name:     "BodyNotAnInteger",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "ten",
+			err:      "execution_payload_value ten not a valid integer",
+		},
+		// beacon-APIs encodes the value as a decimal string, so a JSON number is
+		// as malformed as any other non-string.
+		{
+			name:     "BodyNotAString",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     float64(10_000_000_000),
+			err:      "execution_payload_value is not a string",
+		},
+		{
+			name:     "BodyNegative",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "-1",
+			err:      "execution_payload_value -1 is negative",
+		},
+		{
+			name:     "BodyTooLong",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     strings.Repeat("9", maxProposalValueDigits+1),
+			err:      "execution_payload_value is 41 characters long",
+		},
+		// Metadata merges headers and body keys, so a body key named like the
+		// header, in any case, is a copy of the value too.
+		{
+			name:     "BodyKeyNamedLikeHeaderOutsideBidRejected",
+			proposal: epbsProposalWithBid(1, 10, 0, 10_000_000_000),
+			config:   &gloas.BuilderConfig{},
+			key:      "Eth-Execution-Payload-Value",
+			body:     "11000000000",
+			err:      "execution payload value does not match bid",
+		},
+		{
+			name:     "UppercaseBodyKeyOutsideBidRejected",
+			proposal: epbsProposalWithoutValue(1, 10, 0),
+			config:   &gloas.BuilderConfig{},
+			key:      "EXECUTION_PAYLOAD_VALUE",
+			body:     "11000000000",
+			err:      "execution payload value does not match bid",
+		},
+		{
+			name:     "UppercaseUncheckableBodyKeyCleared",
+			proposal: epbsProposalWithoutValue(1, 10, 3),
+			config:   shared,
+			url:      "https://shared.example",
+			key:      "EXECUTION_PAYLOAD_VALUE",
+			body:     "13000000000",
+			cleared:  true,
+		},
+		{
+			name:     "UncheckableBodyCleared",
+			proposal: epbsProposalWithoutValue(1, 10, 3),
+			config:   shared,
+			url:      "https://shared.example",
+			body:     "13000000000",
+			cleared:  true,
+		},
+		// A self-build's figure is kept unchecked against the bid, from the body as
+		// from the header.
+		{
+			name:     "SelfBuildBodyKept",
+			proposal: epbsProposalWithoutValue(staticBuilderIndexSelfBuild, 0, 0),
+			config:   &gloas.BuilderConfig{},
+			body:     "999",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			key := test.key
+			if key == "" {
+				key = "execution_payload_value"
+			}
+			// The other keys a JSON response puts in Metadata sit alongside it.
+			metadata := map[string]any{
+				"Eth-Consensus-Version":      "gloas",
+				"version":                    "gloas",
+				"consensus_block_value":      "1",
+				"execution_payload_included": false,
+			}
+			if test.body != nil {
+				metadata[key] = test.body
+			}
+			err := validateEPBSProposalExecutionValue(test.proposal, test.config, test.url, staticBuilderIndexSelfBuild, metadata)
+			if test.err != "" {
+				require.ErrorIs(t, err, client.ErrInconsistentResult)
+				require.ErrorContains(t, err, test.err)
+
+				return
+			}
+			require.NoError(t, err)
+			if test.cleared {
+				require.NotContains(t, metadata, key)
+
+				return
+			}
+			require.Equal(t, test.body, metadata[key])
 		})
 	}
 }

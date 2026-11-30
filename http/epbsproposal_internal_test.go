@@ -140,6 +140,8 @@ func TestEPBSProposalFromResponse(t *testing.T) {
 		require.NotNil(t, response.Data.Gloas)
 		require.Equal(t, phase0.Slot(60300), response.Data.Gloas.Slot)
 		requireJSONEquals(t, data, response.Data.Gloas)
+		// The execution value check reads the body's value from Metadata as a string.
+		require.Equal(t, "12345", response.Metadata["execution_payload_value"])
 	})
 
 	// With the execution payload included the data is block contents: the block

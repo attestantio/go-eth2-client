@@ -18,6 +18,7 @@ dev:
   - keep the node's execution value for self-built ePBS proposals
   - check the reported execution value of a bid with no execution payment against the bid, whatever Eth-Builder-Url the node returned
   - remove a withheld ePBS execution value from Response.Metadata as well as from ExecutionValue
+  - check every copy of the ePBS execution value in Response.Metadata against the bid, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
   - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
   - add VersionedEPBSProposal.ExecutionPayloadBid()
 
