@@ -122,6 +122,7 @@ func TestBuilderPreferencesEntryUnmarshalJSONRejectsBadInput(t *testing.T) {
 
 		return strings.Replace(string(valid), old, replacement, 1)
 	}
+	dataField := fmt.Sprintf(`"data":"%#x"`, validBuilderPreferencesEntry().Auth.Message.Data)
 
 	tests := []struct {
 		name  string
@@ -134,6 +135,9 @@ func TestBuilderPreferencesEntryUnmarshalJSONRejectsBadInput(t *testing.T) {
 		{name: "MissingURL", input: without("url"), err: "builder URL missing"},
 		{name: "OversizedURL", input: replace(`"url":"https://`, `"url":"https://`+strings.Repeat("a", 2048)), err: "builder URL exceeds 2048 bytes"},
 		{name: "MissingAuth", input: without("auth"), err: "builder authorization missing"},
+		{name: "MissingAuthData", input: replace(dataField+`,`, ``), err: "authorization data missing"},
+		{name: "EmptyAuthData", input: replace(dataField, `"data":"0x"`), err: "authorization data empty"},
+		{name: "OversizedAuthData", input: replace(dataField, `"data":"0x`+strings.Repeat("00", 4097)+`"`), err: "authorization data exceeds 4096 bytes"},
 		{name: "MissingMaxExecutionPayment", input: without("max_execution_payment"), err: "invalid max execution payment: strconv.ParseUint: parsing \"\": invalid syntax"},
 	}
 	for _, test := range tests {
