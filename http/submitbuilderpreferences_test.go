@@ -144,10 +144,10 @@ func TestSubmitBuilderPreferencesReportsRejectedEntries(t *testing.T) {
 }
 
 // TestSubmitBuilderPreferencesKeepsUsableFailures covers malformed failure
-// reports: each failure whose index is not an in-range integer is dropped, a
-// repeated index keeps its first failure, and a malformed top-level code or
-// message does not discard the report.  Two entries are submitted, so only
-// indices 0 and 1 are in range.
+// reports: each failure whose index, read as a float64, is not an in-range
+// whole number is dropped, a repeated index keeps its first failure, and a
+// malformed top-level code or message does not discard the report.  Two entries
+// are submitted, so only indices 0 and 1 are in range.
 func TestSubmitBuilderPreferencesKeepsUsableFailures(t *testing.T) {
 	for _, test := range []struct {
 		name     string

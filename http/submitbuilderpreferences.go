@@ -64,9 +64,9 @@ func (p builderPreferencesList) MarshalSSZ() ([]byte, error) {
 // Index is safe to use on opts.Entries, and counts the others in Dropped.  It
 // lists each failed entry at most once: a repeated index keeps its first
 // failure, and the repeat is not counted in Dropped because its entry is
-// already listed.  If none qualifies there is no *api.IndexedError, and the raw body is always on
-// the *api.Error.  A node that does not serve the endpoint returns an
-// *api.Error with status 404 and no *api.IndexedError.
+// already listed.  If none qualifies there is no *api.IndexedError, and the raw
+// body is always on the *api.Error.  A node that does not serve the endpoint
+// returns an *api.Error with status 404 and no *api.IndexedError.
 func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
 	if opts == nil {
 		return client.ErrNoOptions

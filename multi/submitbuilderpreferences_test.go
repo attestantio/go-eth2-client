@@ -26,20 +26,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// invalidOptionsBuilderPreferencesClient rejects every submission with err if
-// set, else a caller error: ErrNoOptions for nil options, else ErrInvalidOptions.
-type invalidOptionsBuilderPreferencesClient struct {
+// failingBuilderPreferencesClient rejects every submission with err if set,
+// else a caller error: ErrNoOptions for nil options, else ErrInvalidOptions.
+type failingBuilderPreferencesClient struct {
 	name  string
 	err   error
 	calls int
 }
 
-func (c *invalidOptionsBuilderPreferencesClient) Name() string    { return c.name }
-func (c *invalidOptionsBuilderPreferencesClient) Address() string { return c.name }
-func (*invalidOptionsBuilderPreferencesClient) IsActive() bool    { return true }
-func (*invalidOptionsBuilderPreferencesClient) IsSynced() bool    { return true }
+func (c *failingBuilderPreferencesClient) Name() string    { return c.name }
+func (c *failingBuilderPreferencesClient) Address() string { return c.name }
+func (*failingBuilderPreferencesClient) IsActive() bool    { return true }
+func (*failingBuilderPreferencesClient) IsSynced() bool    { return true }
 
-func (c *invalidOptionsBuilderPreferencesClient) SubmitBuilderPreferences(_ context.Context,
+func (c *failingBuilderPreferencesClient) SubmitBuilderPreferences(_ context.Context,
 	opts *api.SubmitBuilderPreferencesOpts,
 ) error {
 	c.calls++
@@ -86,8 +86,8 @@ func TestSubmitBuilderPreferencesDoesNotFailOverOnInvalidOptions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
 
-			client1 := &invalidOptionsBuilderPreferencesClient{name: "invalid 1"}
-			client2 := &invalidOptionsBuilderPreferencesClient{name: "invalid 2"}
+			client1 := &failingBuilderPreferencesClient{name: "invalid 1"}
+			client2 := &failingBuilderPreferencesClient{name: "invalid 2"}
 
 			multiClient, err := multi.New(ctx,
 				multi.WithLogLevel(zerolog.Disabled),
@@ -109,7 +109,7 @@ func TestSubmitBuilderPreferencesDoesNotFailOverOnInvalidOptions(t *testing.T) {
 func TestSubmitBuilderPreferencesFailsOverOnOtherErrors(t *testing.T) {
 	ctx := context.Background()
 
-	client1 := &invalidOptionsBuilderPreferencesClient{name: "failing 1", err: errors.New("connection refused")}
+	client1 := &failingBuilderPreferencesClient{name: "failing 1", err: errors.New("connection refused")}
 	client2, err := mock.New(ctx, mock.WithName("mock 2"))
 	require.NoError(t, err)
 
