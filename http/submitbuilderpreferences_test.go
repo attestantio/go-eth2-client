@@ -163,8 +163,8 @@ func TestSubmitBuilderPreferencesKeepsUsableFailures(t *testing.T) {
 		},
 		{
 			name:     "FloatIndex",
-			body:     `{"code":400,"message":"m","failures":[{"index":1.0,"message":"a"},{"index":1,"message":"b"}]}`,
-			failures: []api.IndexedFailure{{Index: 1, Message: "b"}},
+			body:     `{"code":400,"message":"m","failures":[{"index":1.0,"message":"a"},{"index":0.5,"message":"b"}]}`,
+			failures: []api.IndexedFailure{{Index: 1, Message: "a"}},
 			dropped:  1,
 		},
 		{

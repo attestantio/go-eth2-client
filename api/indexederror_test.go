@@ -53,6 +53,19 @@ func TestIndexedErrorUnmarshalJSONKeepsUsableFailures(t *testing.T) {
 			dropped:  1,
 		},
 		{
+			name:     "WholeFloatIndex",
+			input:    `{"code":400,"message":"m","failures":[{"index":1.0,"message":"a"},{"index":1e0,"message":"b"},{"index":"1.0","message":"c"}]}`,
+			message:  "m",
+			failures: []api.IndexedFailure{{Index: 1, Message: "a"}, {Index: 1, Message: "b"}, {Index: 1, Message: "c"}},
+		},
+		{
+			name:     "OutOfRangeFloatIndex",
+			input:    `{"code":400,"message":"m","failures":[{"index":1e19,"message":"a"},{"index":-1e19,"message":"b"},{"index":1e400,"message":"c"},{"index":9223372036854775808,"message":"e"},{"index":1,"message":"d"}]}`,
+			message:  "m",
+			failures: []api.IndexedFailure{{Index: 1, Message: "d"}},
+			dropped:  4,
+		},
+		{
 			name:     "NonObjectFailure",
 			input:    `{"code":400,"message":"m","failures":["x",{"index":2,"message":"b"}]}`,
 			message:  "m",

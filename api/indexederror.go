@@ -16,6 +16,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -30,8 +31,10 @@ type IndexedFailure struct {
 }
 
 // UnmarshalJSON implements json.Unmarshaler.  It accepts the index as a string
-// as well as the spec's number, because Teku sends a string.  A message that is
-// not a string is left empty rather than failing the decode.
+// as well as the spec's number, because Teku sends a string.  Either way the
+// index must be whole once read as a float64 and fit an int, so 1.0 and 1e0
+// decode as 1 while 1.5 fails the decode.  A message that is not a string is
+// left empty rather than failing the decode.
 func (f *IndexedFailure) UnmarshalJSON(input []byte) error {
 	var data struct {
 		Index   json.Number     `json:"index"`
@@ -42,7 +45,14 @@ func (f *IndexedFailure) UnmarshalJSON(input []byte) error {
 	}
 	index, err := strconv.Atoi(data.Index.String())
 	if err != nil {
-		return fmt.Errorf("invalid index: %w", err)
+		// The spec types the index as a number, so a whole float such as 1.0 is
+		// valid.  Atoi runs first because a float loses precision above 2^53.
+		number, floatErr := strconv.ParseFloat(data.Index.String(), 64)
+		// -math.MinInt is exact as a float64, unlike math.MaxInt.
+		if floatErr != nil || number != math.Trunc(number) || number < math.MinInt || number >= -math.MinInt {
+			return fmt.Errorf("invalid index %s", data.Index)
+		}
+		index = int(number)
 	}
 	var message string
 	_ = json.Unmarshal(data.Message, &message)
