@@ -82,17 +82,23 @@ func TestBuilderPreferencesEntryYAML(t *testing.T) {
 }
 
 // TestBuilderPreferencesEntryYAMLQuotes round-trips URLs holding the characters
-// that YAML quoting has to escape, or that a single-quoted scalar folds.
+// that YAML quoting has to escape, or that a single-quoted scalar folds, and
+// checks that &, < and > stay literal.
 func TestBuilderPreferencesEntryYAMLQuotes(t *testing.T) {
 	for _, url := range []string{
 		`https://b.example/?q="x"`, `https://b.example/?q='x'`, `https://b.example/?q='\x'`,
 		"https://b.example/a\nb", "https://b.example/a\tb", "https://b.example/a\x00\x07\x7f\u0085b",
+		"https://b.example/?a=1&b='2'", "https://b.example/?a=<1>&b\nc",
 	} {
 		entry := validBuilderPreferencesEntry()
 		entry.URL = []byte(url)
 
 		data, err := yaml.Marshal(entry)
 		require.NoError(t, err)
+		// json.Marshal escapes &, < and > as \u00XX; goccy re-quotes them literally.
+		for _, escape := range []string{`\u0026`, `\u003c`, `\u003e`} {
+			require.NotContains(t, string(data), escape, url)
+		}
 		var decoded gloas.BuilderPreferencesEntry
 		require.NoError(t, yaml.Unmarshal(data, &decoded), url)
 		require.Equal(t, entry, &decoded, url)
