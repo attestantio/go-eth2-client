@@ -386,14 +386,10 @@ func validateBuilderConfig(config *gloas.BuilderConfig, slot phase0.Slot) error 
 		if builder == nil {
 			return errors.Join(fmt.Errorf("builder %d missing", i), client.ErrInvalidOptions)
 		}
-		if len(builder.URL) == 0 || len(builder.URL) > gloas.MaxBuilderURLSize || !utf8.Valid(builder.URL) {
-			return errors.Join(fmt.Errorf("builder %d has invalid URL", i), client.ErrInvalidOptions)
+		if err := validateBuilderURLAndAuth(builder.URL, builder.Auth); err != nil {
+			return errors.Join(fmt.Errorf("builder %d %w", i, err), client.ErrInvalidOptions)
 		}
 		auth := builder.Auth
-		if auth == nil || auth.Message == nil ||
-			len(auth.Message.Data) == 0 || len(auth.Message.Data) > gloas.MaxBuilderAuthDataSize {
-			return errors.Join(fmt.Errorf("builder %d has invalid authorization", i), client.ErrInvalidOptions)
-		}
 		// The authorization slot is verified by the builder rather than by the
 		// beacon node, so a stale one is not rejected anywhere on the request
 		// path: the node forwards it, the builder declines to bid, and the
@@ -408,6 +404,31 @@ func validateBuilderConfig(config *gloas.BuilderConfig, slot phase0.Slot) error 
 		if len(builder.BuilderPubkeys) > 64 {
 			return errors.Join(fmt.Errorf("builder %d has too many public keys", i), client.ErrInvalidOptions)
 		}
+	}
+
+	return nil
+}
+
+// validateBuilderURLAndAuth checks the URL and authorization shared by builder
+// config and builder preferences entries, so a nil error means auth and
+// auth.Message are set.  The caller names the entry and adds
+// client.ErrInvalidOptions.
+func validateBuilderURLAndAuth(url []byte, auth *gloas.SignedBuilderRequestAuth) error {
+	if len(url) == 0 || len(url) > gloas.MaxBuilderURLSize {
+		return fmt.Errorf("URL length %d is invalid", len(url))
+	}
+	// JSON encoding would replace invalid bytes, so JSON and SSZ would send
+	// different URLs.
+	if !utf8.Valid(url) {
+		return errors.New("URL is not valid UTF-8")
+	}
+	// SSZ marshaling substitutes zero values for nil, which would submit an
+	// unsigned authorization.
+	if auth == nil || auth.Message == nil {
+		return errors.New("has no authorization")
+	}
+	if len(auth.Message.Data) == 0 || len(auth.Message.Data) > gloas.MaxBuilderAuthDataSize {
+		return fmt.Errorf("authorization data length %d is invalid", len(auth.Message.Data))
 	}
 
 	return nil

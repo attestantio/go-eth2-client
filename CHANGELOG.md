@@ -3,6 +3,7 @@ dev:
   - add SubmitBuilderPreferences with JSON and SSZ support in http, multi and mock clients, reporting per-entry rejections as api.IndexedError
     - add the Gloas BuilderPreferencesEntry type with JSON, YAML and SSZ support
   - add gloas.MaxBuilderEntries, MaxBuilderURLSize and MaxBuilderAuthDataSize, used by the builder config and builder preferences validation
+  - EPBSProposal builder config errors now name the failed URL or authorization check, such as "builder 0 URL is not valid UTF-8" in place of "builder 0 has invalid URL"
   - stop multi SubmitProposerPreferences failing over and deactivating clients when called with nil options
     - http SubmitProposerPreferences now checks its options before checking the node is synced, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotSynced or ErrNotActive
 

@@ -22,7 +22,6 @@ import (
 	"fmt"
 	nethttp "net/http"
 	"strings"
-	"unicode/utf8"
 
 	client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
@@ -78,27 +77,8 @@ func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.Submit
 		if entry == nil {
 			return errors.Join(fmt.Errorf("builder preferences entry %d is nil", i), client.ErrInvalidOptions)
 		}
-		if len(entry.URL) == 0 || len(entry.URL) > gloas.MaxBuilderURLSize {
-			return errors.Join(
-				fmt.Errorf("builder preferences entry %d URL length %d is invalid", i, len(entry.URL)),
-				client.ErrInvalidOptions,
-			)
-		}
-		// JSON encoding would replace invalid bytes, so JSON and SSZ would send
-		// different URLs.
-		if !utf8.Valid(entry.URL) {
-			return errors.Join(fmt.Errorf("builder preferences entry %d URL is not valid UTF-8", i), client.ErrInvalidOptions)
-		}
-		// SSZ marshaling substitutes zero values for nil, which would submit an
-		// unsigned authorization.
-		if entry.Auth == nil || entry.Auth.Message == nil {
-			return errors.Join(fmt.Errorf("builder preferences entry %d has no authorization", i), client.ErrInvalidOptions)
-		}
-		if len(entry.Auth.Message.Data) == 0 || len(entry.Auth.Message.Data) > gloas.MaxBuilderAuthDataSize {
-			return errors.Join(
-				fmt.Errorf("builder preferences entry %d authorization data length %d is invalid", i, len(entry.Auth.Message.Data)),
-				client.ErrInvalidOptions,
-			)
+		if err := validateBuilderURLAndAuth(entry.URL, entry.Auth); err != nil {
+			return errors.Join(fmt.Errorf("builder preferences entry %d %w", i, err), client.ErrInvalidOptions)
 		}
 	}
 
