@@ -144,10 +144,10 @@ func TestSubmitBuilderPreferencesReportsRejectedEntries(t *testing.T) {
 }
 
 // TestSubmitBuilderPreferencesKeepsUsableFailures covers malformed failure
-// reports: each failure whose index is not an in-range integer is dropped, the
-// rest are kept, and a malformed top-level code or message does not discard the
-// report.  Two entries
-// are submitted, so only indices 0 and 1 are in range.
+// reports: each failure whose index is not an in-range integer is dropped, a
+// repeated index keeps its first failure, and a malformed top-level code or
+// message does not discard the report.  Two entries are submitted, so only
+// indices 0 and 1 are in range.
 func TestSubmitBuilderPreferencesKeepsUsableFailures(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -172,6 +172,12 @@ func TestSubmitBuilderPreferencesKeepsUsableFailures(t *testing.T) {
 			body:     `{"code":400,"message":"m","failures":[{"index":2,"message":"a"},{"index":0,"message":"b"}]}`,
 			failures: []api.IndexedFailure{{Index: 0, Message: "b"}},
 			dropped:  1,
+		},
+		{
+			// A repeat is already listed, so it is not counted in Dropped.
+			name:     "RepeatedIndex",
+			body:     `{"code":400,"message":"m","failures":[{"index":1,"message":"a"},{"index":0,"message":"b"},{"index":1,"message":"c"}]}`,
+			failures: []api.IndexedFailure{{Index: 1, Message: "a"}, {Index: 0, Message: "b"}},
 		},
 		{
 			name:     "NegativeIndex",

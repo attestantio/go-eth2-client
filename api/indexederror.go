@@ -69,9 +69,8 @@ func (f *IndexedFailure) UnmarshalJSON(input []byte) error {
 type IndexedError struct {
 	Message  string           `json:"message"`
 	Failures []IndexedFailure `json:"failures"`
-	// Dropped counts the failures the node reported that Failures does not
-	// hold.  When it is not zero, an item missing from Failures may also have
-	// failed.
+	// Dropped counts the reported failures that name no item in Failures.
+	// When it is not zero, an item missing from Failures may also have failed.
 	Dropped int `json:"-"`
 }
 

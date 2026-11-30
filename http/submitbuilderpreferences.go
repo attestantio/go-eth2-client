@@ -60,9 +60,11 @@ func (p builderPreferencesList) MarshalSSZ() ([]byte, error) {
 // SubmitBuilderPreferences submits builder preferences, which the node forwards
 // to each entry's builder.  When the node answers 400 with failures, the
 // returned error wraps an *api.IndexedError as well as the *api.Error.  It holds
-// only the failures whose entry decodes with an index within opts.Entries, so
-// every Index is safe to use on opts.Entries, and counts the others in Dropped;
-// if none qualifies there is no *api.IndexedError, and the raw body is always on
+// only the failures that decode with an index within opts.Entries, so every
+// Index is safe to use on opts.Entries, and counts the others in Dropped.  It
+// lists each failed entry at most once: a repeated index keeps its first
+// failure, and the repeat is not counted in Dropped because its entry is
+// already listed.  If none qualifies there is no *api.IndexedError, and the raw body is always on
 // the *api.Error.  A node that does not serve the endpoint returns an
 // *api.Error with status 404 and no *api.IndexedError.
 func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
@@ -134,21 +136,26 @@ func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.Submit
 	return nil
 }
 
-// decodeIndexedError decodes an IndexedErrorMessage body, keeping only the
-// failures with an index within the submitted list, so that callers can index
-// their entries with it, and counting the rest as dropped.  It returns nil if no
-// failure is usable.
+// decodeIndexedError decodes an IndexedErrorMessage body, keeping the first
+// failure for each index within the submitted list, so that callers can index
+// their entries with it, and counting failures outside it as dropped.  It
+// returns nil if no failure is usable.
 func decodeIndexedError(data []byte, entryCount int) *api.IndexedError {
 	// A body that is not an IndexedErrorMessage leaves no failures.
 	var decoded api.IndexedError
 	_ = json.Unmarshal(data, &decoded)
 
 	indexedErr := &api.IndexedError{Message: decoded.Message, Dropped: decoded.Dropped}
+	listed := make(map[int]struct{}, len(decoded.Failures))
 	for _, failure := range decoded.Failures {
-		if failure.Index >= 0 && failure.Index < entryCount {
-			indexedErr.Failures = append(indexedErr.Failures, failure)
-		} else {
+		if failure.Index < 0 || failure.Index >= entryCount {
 			indexedErr.Dropped++
+
+			continue
+		}
+		if _, exists := listed[failure.Index]; !exists {
+			listed[failure.Index] = struct{}{}
+			indexedErr.Failures = append(indexedErr.Failures, failure)
 		}
 	}
 	if len(indexedErr.Failures) == 0 {
