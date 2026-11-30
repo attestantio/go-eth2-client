@@ -22,6 +22,7 @@ import (
 	"fmt"
 	nethttp "net/http"
 	"strings"
+	"unicode/utf8"
 
 	client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
@@ -82,6 +83,11 @@ func (s *Service) SubmitBuilderPreferences(ctx context.Context, opts *api.Submit
 				fmt.Errorf("builder preferences entry %d URL length %d is invalid", i, len(entry.URL)),
 				client.ErrInvalidOptions,
 			)
+		}
+		// JSON encoding would replace invalid bytes, so JSON and SSZ would send
+		// different URLs.
+		if !utf8.Valid(entry.URL) {
+			return errors.Join(fmt.Errorf("builder preferences entry %d URL is not valid UTF-8", i), client.ErrInvalidOptions)
 		}
 		// SSZ marshaling substitutes zero values for nil, which would submit an
 		// unsigned authorization.

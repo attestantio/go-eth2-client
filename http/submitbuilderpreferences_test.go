@@ -292,6 +292,12 @@ func TestSubmitBuilderPreferencesRejectsInvalidOptions(t *testing.T) {
 			msg:  "builder preferences entry 0 URL length 2049 is invalid",
 		},
 		{
+			name: "InvalidUTF8URL",
+			opts: &api.SubmitBuilderPreferencesOpts{Entries: []*gloas.BuilderPreferencesEntry{builderPreferencesEntry(0x01, "https://b.example/\xff", 1)}},
+			err:  client.ErrInvalidOptions,
+			msg:  "builder preferences entry 0 URL is not valid UTF-8",
+		},
+		{
 			name: "OversizedAuthData",
 			opts: &api.SubmitBuilderPreferencesOpts{Entries: []*gloas.BuilderPreferencesEntry{oversizedAuthData}},
 			err:  client.ErrInvalidOptions,
@@ -346,6 +352,9 @@ func TestSubmitBuilderPreferencesChecksOptionsBeforeSync(t *testing.T) {
 	require.ErrorIs(t, err, client.ErrNoOptions)
 	err = service.(client.BuilderPreferencesSubmitter).SubmitBuilderPreferences(context.Background(),
 		&api.SubmitBuilderPreferencesOpts{Entries: []*gloas.BuilderPreferencesEntry{nil}})
+	require.ErrorIs(t, err, client.ErrInvalidOptions)
+	err = service.(client.BuilderPreferencesSubmitter).SubmitBuilderPreferences(context.Background(),
+		&api.SubmitBuilderPreferencesOpts{Entries: []*gloas.BuilderPreferencesEntry{builderPreferencesEntry(0x01, "https://b.example/\xff", 1)}})
 	require.ErrorIs(t, err, client.ErrInvalidOptions)
 }
 
