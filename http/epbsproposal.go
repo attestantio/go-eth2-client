@@ -528,6 +528,8 @@ func validateBuilderConfig(config *gloas.BuilderConfig, slot phase0.Slot) error 
 			return errors.Join(fmt.Errorf("builder %d has too many public keys", i), client.ErrInvalidOptions)
 		}
 		// beacon-APIs lets entries share a url, but not both a url and auth data.
+		// It defines url as the exact bytes, so URLs that only normalise alike
+		// are distinct here; a response naming them applies both entries.
 		for j, earlier := range config.Builders[:i] {
 			if bytes.Equal(earlier.URL, builder.URL) && bytes.Equal(earlier.Auth.Message.Data, auth.Message.Data) {
 				return errors.Join(
