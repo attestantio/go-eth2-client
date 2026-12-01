@@ -175,6 +175,6 @@ func TestEPBSProposalRejectsNonUTF8BuilderURL(t *testing.T) {
 		BuilderConfig:  config,
 		IncludePayload: &includePayload,
 	})
-	require.ErrorContains(t, err, "builder 0 has invalid URL")
+	require.ErrorContains(t, err, "builder 0 URL is not valid UTF-8")
 	require.Zero(t, blockRequests.Load())
 }

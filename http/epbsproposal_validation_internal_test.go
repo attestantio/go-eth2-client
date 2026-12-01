@@ -79,7 +79,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].URL = []byte{0xff}
 				return config
 			}(),
-			err: "builder 0 has invalid URL",
+			err: "builder 0 URL is not valid UTF-8",
 		},
 		{
 			name: "MissingAuthorization",
@@ -88,7 +88,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].Auth = nil
 				return config
 			}(),
-			err: "builder 0 has invalid authorization",
+			err: "builder 0 has no authorization",
 		},
 		{
 			name: "EmptyAuthorizationData",
@@ -97,7 +97,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].Auth.Message.Data = []byte{}
 				return config
 			}(),
-			err: "builder 0 has invalid authorization",
+			err: "builder 0 authorization data length 0 is invalid",
 		},
 		{
 			// The authorization slot sits inside the signed message and is
