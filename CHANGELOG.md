@@ -6,6 +6,10 @@ dev:
   - EPBSProposal builder config errors now name the failed URL or authorization check, such as "builder 0 URL is not valid UTF-8" in place of "builder 0 has invalid URL"
   - stop multi SubmitProposerPreferences failing over and deactivating clients when called with nil options
     - http SubmitProposerPreferences now checks its options before checking the node is synced, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotSynced or ErrNotActive
+  - add BuildersProvider for POST /eth/v1/beacon/states/{state_id}/builders in http, multi and mock clients
+    - http Builders checks its options before checking the node is active, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotActive
+    - http Builders rejects an unknown builder status filter with ErrInvalidOptions, as every node answers 400 to it
+  - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML
 
 0.30.3:
  - stop bounding all post response sizes and only filter for new epbs endpoints 
