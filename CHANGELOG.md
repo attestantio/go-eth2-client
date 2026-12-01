@@ -21,6 +21,7 @@ dev:
   - check every copy of the ePBS execution value in Response.Metadata against the bid, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
   - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
   - add VersionedEPBSProposal.ExecutionPayloadBid()
+  - stop multi EPBSProposal failing over and deactivating clients when called with nil or invalid options, as for SubmitProposerPreferences
 
 0.30.3:
  - stop bounding all post response sizes and only filter for new epbs endpoints 
