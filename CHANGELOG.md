@@ -13,12 +13,12 @@ dev:
   - fix ePBS proposal validation so neither Eth-Builder-Url nor execution_payment can skip the minimum bid
     - Eth-Builder-Url names every entry whose URL matches it exactly or after normalising scheme and host case, default port and an empty path, as Lighthouse returns it
     - a builder bid from a URL several entries share must clear every one of their min_bid values, each with its own payment cap
-    - any other builder bid is held to the top-level min_bid, with its payment counted up to the largest cap in the config
+    - an unattributed builder bid is held to the top-level min_bid, with its payment counted up to the largest cap in the config
   - reject an ePBS builder config in which two entries share both URL and authorization data
   - keep the node's execution value for self-built ePBS proposals
-  - check the reported execution value of a bid with no execution payment against the bid, whatever Eth-Builder-Url the node returned
+  - check the reported execution value of a builder bid with no execution payment against the bid, whatever Eth-Builder-Url the node returned
   - remove a withheld ePBS execution value from Response.Metadata as well as from ExecutionValue
-  - check every copy of the ePBS execution value in Response.Metadata against the bid, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
+  - check every copy of a builder bid's execution value in Response.Metadata against the bid when the bid allows it, and remove every copy when it does not, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
   - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
   - add VersionedEPBSProposal.ExecutionPayloadBid()
   - stop multi EPBSProposal failing over and deactivating clients when called with nil or invalid options, as for SubmitProposerPreferences

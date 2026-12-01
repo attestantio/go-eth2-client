@@ -295,6 +295,15 @@ func TestValidateEPBSProposalExecutionValueUnknownAndSelfBuild(t *testing.T) {
 			url: "http://lh.example:8080#x",
 			err: "execution payload bid below minimum",
 		},
+		// Go's URL serialiser drops an empty fragment, so a trailing "#" matches.
+		{
+			name:     "EmptyFragmentBuilderURLAttributesBid",
+			proposal: epbsProposalWithBid(1, 5, 0, 5_000_000_000),
+			config: &gloas.BuilderConfig{MinBid: 10, Builders: []*gloas.BuilderEntry{
+				{URL: []byte("http://lh.example:8080"), MinBid: 1},
+			}},
+			url: "http://lh.example:8080/#",
+		},
 		// Where the bid cannot be attributed the payment counts up to the most
 		// permissive cap the config allows, so any bid an entry's own cap would
 		// admit is admitted too.

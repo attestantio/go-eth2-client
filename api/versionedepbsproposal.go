@@ -212,7 +212,7 @@ func (v *VersionedEPBSProposal) Blobs() ([]deneb.Blob, error) {
 // did not supply, or that could not be checked against the bid and so was
 // withheld, counts as zero, so this never returns nil and proposals can be
 // compared without a nil check.  Read ConsensusValue and ExecutionValue directly
-// to tell "not supplied" from "zero".
+// to tell "no header value" from "zero"; both come only from response headers.
 func (v *VersionedEPBSProposal) Value() *big.Int {
 	value := big.NewInt(0)
 	if v.ConsensusValue != nil {

@@ -430,7 +430,8 @@ func builderEntriesForURL(config *gloas.BuilderConfig, builderURL string) []*glo
 
 // normalizedBuilderURL lowercases the scheme and host, drops the scheme's
 // default port and writes an empty path as a slash, which is the form
-// Lighthouse returns.  Path, query and userinfo are compared as they are.
+// Lighthouse returns.  Path, query, fragment and userinfo are compared as they
+// are, except that Go's serialiser drops an empty fragment.
 func normalizedBuilderURL(builderURL string) (string, bool) {
 	parsed, err := url.Parse(builderURL)
 	if err != nil || parsed.Host == "" {
@@ -528,8 +529,8 @@ func validateBuilderConfig(config *gloas.BuilderConfig, slot phase0.Slot) error 
 			return errors.Join(fmt.Errorf("builder %d has too many public keys", i), client.ErrInvalidOptions)
 		}
 		// beacon-APIs lets entries share a url, but not both a url and auth data.
-		// It defines url as the exact bytes, so URLs that only normalise alike
-		// are distinct here; a response naming them applies both entries.
+		// It gives no URL equivalence for this rule, so URLs are compared as
+		// supplied; a builder bid whose URL normalises to both applies both.
 		for j, earlier := range config.Builders[:i] {
 			if bytes.Equal(earlier.URL, builder.URL) && bytes.Equal(earlier.Auth.Message.Data, auth.Message.Data) {
 				return errors.Join(
