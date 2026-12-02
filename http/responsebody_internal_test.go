@@ -154,7 +154,7 @@ func TestResponseLimitFollowsResponseEncoding(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if test.contentType != "" {
 				w.Header().Set("Content-Type", test.contentType)
 				if test.duplicateType {
@@ -172,23 +172,18 @@ func TestResponseLimitFollowsResponseEncoding(t *testing.T) {
 				w.(http.Flusher).Flush()
 			}
 			_, _ = w.Write([]byte(test.body))
-		}))
-		t.Cleanup(server.Close)
-
-		base, err := url.Parse(server.URL)
-		require.NoError(t, err)
-		s := &Service{log: zerolog.Nop(), base: base, client: server.Client(), timeout: time.Second}
+		})
 
 		testLimit := limit
 		if test.limit != nil {
 			testLimit = *test.limit
 		}
 
-		requests := map[string]func() (*httpResponse, error){
-			"GET": func() (*httpResponse, error) {
+		requests := map[string]func(s *Service) (*httpResponse, error){
+			"GET": func(s *Service) (*httpResponse, error) {
 				return s.getWithResponseLimit(context.Background(), "/test", "", &api.CommonOpts{}, true, testLimit)
 			},
-			"POST": func() (*httpResponse, error) {
+			"POST": func(s *Service) (*httpResponse, error) {
 				return s.postWithResponseLimit(context.Background(), "/test", "", &api.CommonOpts{},
 					strings.NewReader("{}"), ContentTypeJSON, nil, testLimit)
 			},
@@ -196,7 +191,14 @@ func TestResponseLimitFollowsResponseEncoding(t *testing.T) {
 
 		for method, request := range requests {
 			t.Run(test.name+"/"+method, func(t *testing.T) {
-				res, err := request()
+				server := httptest.NewServer(handler)
+				t.Cleanup(server.Close)
+
+				base, err := url.Parse(server.URL)
+				require.NoError(t, err)
+				s := &Service{log: zerolog.Nop(), base: base, client: server.Client(), timeout: time.Second}
+
+				res, err := request(s)
 				if test.err != "" {
 					require.ErrorContains(t, err, test.err)
 				} else {
