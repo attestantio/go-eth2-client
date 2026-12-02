@@ -15,10 +15,12 @@ package mock_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/mock"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,4 +48,25 @@ func testSpec(ctx context.Context, opts *api.SpecOpts) (*api.Response[map[string
 		Data:     data,
 		Metadata: make(map[string]any),
 	}, nil
+}
+
+// TestNewConcurrentWithContextCancel ensures that creating mocks while the
+// contexts of other mocks are cancelled does not race, which the race detector
+// checks. Each mock closes itself on its own goroutine when its context is done.
+func TestNewConcurrentWithContextCancel(t *testing.T) {
+	var wg sync.WaitGroup
+	starter := make(chan any)
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-starter
+			ctx, cancel := context.WithCancel(context.Background())
+			_, err := mock.New(ctx)
+			assert.NoError(t, err)
+			cancel()
+		}()
+	}
+	close(starter)
+	wg.Wait()
 }
