@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,7 +36,7 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// maxProposalValueDigits bounds the length of a value header before it is
+// maxProposalValueDigits bounds the length of a reported value before it is
 // parsed.  The total supply of ether is under 10^27 wei, so 40 digits leaves
 // generous room for any real value while keeping a hostile one cheap to reject.
 const maxProposalValueDigits = 40
@@ -135,7 +136,9 @@ func (s *Service) EPBSProposal(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	if err := validateEPBSProposalExecutionValue(response.Data, opts.BuilderConfig, builderURL, selfBuildIndex); err != nil {
+	if err := validateEPBSProposalExecutionValue(
+		response.Data, opts.BuilderConfig, builderURL, selfBuildIndex, response.Metadata,
+	); err != nil {
 		return nil, err
 	}
 
@@ -192,8 +195,9 @@ func (s *Service) assertEPBSProposalMatchesRequest(proposal *api.VersionedEPBSPr
 // staticBuilderIndexSelfBuild is the mainnet value of the BUILDER_INDEX_SELF_BUILD
 // spec constant, the bid builder index that marks a proposer self-build.  It is
 // a configurable spec value rather than a fixed sentinel, so a custom preset can
-// move it; builderIndexSelfBuild reads it from the node in that case.
-const staticBuilderIndexSelfBuild = gloas.BuilderIndex(^uint64(0))
+// move it; builderIndexSelfBuild reads it from the node in that case.  The value
+// itself is defined once, in the spec package.
+const staticBuilderIndexSelfBuild = gloas.BuilderIndexSelfBuild
 
 // builderIndexSelfBuild returns the builder index that marks a self-built bid.
 func (s *Service) builderIndexSelfBuild(ctx context.Context) (gloas.BuilderIndex, error) {
@@ -223,20 +227,37 @@ func (s *Service) builderIndexSelfBuild(ctx context.Context) (gloas.BuilderIndex
 
 // validateEPBSProposalExecutionValue checks the bid a proposal commits to against
 // the policy that was requested, and checks the execution value the node reported
-// against the bid that is signed in the block.  A value the block gives no way to
-// check -- because the winning builder cannot be identified, or the bid is
-// self-built -- is cleared rather than passed on, so a caller ranking proposals
-// never treats an unverified number as a verified one.
+// against the bid that is signed in the block.
+//
+// Every bid except a self-build is checked against a minimum, so neither the
+// Eth-Builder-Url header nor the execution payment can switch the check off.  A
+// bid whose URL names entries is held to each of their minimums and caps; any
+// other bid is held to the config-wide minimum, with its payment counted up to
+// the largest cap in the config.  Counting at that cap means an unattributed
+// payment can lift a bid over the floor although no configured cap is known to
+// cover its builder.  The bid carries a builder index rather than a public key,
+// so an entry's builder_pubkeys cannot be checked here.
+//
+// The node chooses Eth-Builder-Url, so it chooses which entries' minimums apply.
+// beacon-APIs applies the top-level min_bid to p2p bids and an entry's min_bid
+// to the bid its own request returns, and an entry's may sit below the top-level
+// one.  A node that labels a p2p bid with the URL of one such entry holds the bid
+// to that entry's lower minimum.
+//
+// Except for a self-build's, a reported value that cannot be checked against the
+// signed bid is cleared --
+// from the typed field and from the response metadata alike -- so a caller
+// ranking proposals never treats an unverified number as a verified one.
 func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 	config *gloas.BuilderConfig,
 	builderURL string,
 	selfBuildIndex gloas.BuilderIndex,
+	metadata map[string]any,
 ) error {
-	block := proposal.Gloas
-	if proposal.ExecutionPayloadIncluded {
-		block = proposal.GloasContents.Block
+	bid, err := proposal.ExecutionPayloadBid()
+	if err != nil {
+		return errors.Join(err, client.ErrInconsistentResult)
 	}
-	bid := block.Body.SignedExecutionPayloadBid.Message
 
 	// The bid checks below run whether or not the node sent a value header.
 	// They are statements about the block, and the header is the node's to
@@ -245,50 +266,52 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 		if bid.Value != 0 {
 			return errors.Join(errors.New("self-built execution payload bid has non-zero value"), client.ErrInconsistentResult)
 		}
-		proposal.ExecutionValue = nil
 
+		// A self-build's bid commits to no value, so nothing in the block can
+		// confirm or contradict the reported one, and that figure is the only
+		// signal of what the block is worth.  It is kept unchecked: clearing it
+		// would rank every self-built proposal at its consensus value alone.
 		return nil
 	}
 
-	policy := config
+	// The bid has to clear every policy.  With no entry to attribute the bid
+	// to, that is the config-wide floor with the most permissive cap the config
+	// allows.  Entries sharing the returned URL each apply in full, so one
+	// entry's floor is never paired with another's cap.
+	//
+	// The reported value is checkable against the bid when the URL names
+	// exactly one entry, whose cap valuePaymentCap holds, or when there is no
+	// execution payment and so no cap to resolve.
+	policies := []bidPolicy{{minBid: config.MinBid, maxPayment: maxConfiguredExecutionPayment(config)}}
+	checkable := bid.ExecutionPayment == 0
+	valuePaymentCap := phase0.Gwei(0)
 	if builderURL != "" {
-		entry := builderEntryForURL(config, builderURL)
-		if entry == nil {
-			proposal.ExecutionValue = nil
-
-			return nil
+		// The header is the node's to choose, so a URL that names no entry
+		// leaves the bid on the config-wide policy rather than unchecked.
+		if entries := builderEntriesForURL(config, builderURL); len(entries) > 0 {
+			policies = make([]bidPolicy, 0, len(entries))
+			for _, entry := range entries {
+				policies = append(policies, bidPolicy{minBid: entry.MinBid, maxPayment: entry.MaxExecutionPayment})
+			}
+			if len(entries) == 1 {
+				checkable = true
+				valuePaymentCap = entries[0].MaxExecutionPayment
+			}
 		}
-
-		// A builder-API bid is judged against the entry it was solicited
-		// under, not the config-wide minimum, which gates p2p bids only.
-		policy = &gloas.BuilderConfig{MinBid: entry.MinBid, Builders: []*gloas.BuilderEntry{entry}}
-	} else if bid.ExecutionPayment != 0 {
-		// No builder URL means p2p or self-build.  The cap a p2p payment
-		// counts up to is the maximum over the configured entries whose
-		// pubkeys include the bidding builder's, and the block carries no
-		// pubkey to resolve the builder index against, so the payment -- and
-		// with it the value -- cannot be checked here.
-		proposal.ExecutionValue = nil
-
-		return nil
 	}
-
-	// The proposer's take counts the execution payment only up to the cap of
-	// the entry the bid was solicited under.  A p2p bid has no such entry, and
-	// the payment check above is what makes a zero cap right for it.
-	maxPayment := phase0.Gwei(0)
-	if len(policy.Builders) == 1 {
-		maxPayment = policy.Builders[0].MaxExecutionPayment
-	}
-	payment := min(bid.ExecutionPayment, maxPayment)
 
 	value := new(big.Int).SetUint64(uint64(bid.Value))
-	total := new(big.Int).Add(value, new(big.Int).SetUint64(uint64(payment)))
-	if total.Cmp(new(big.Int).SetUint64(uint64(policy.MinBid))) < 0 {
-		return errors.Join(errors.New("execution payload bid below minimum"), client.ErrInconsistentResult)
+	for _, policy := range policies {
+		payment := min(bid.ExecutionPayment, policy.maxPayment)
+		total := new(big.Int).Add(value, new(big.Int).SetUint64(uint64(payment)))
+		if total.Cmp(new(big.Int).SetUint64(uint64(policy.minBid))) < 0 {
+			return errors.Join(errors.New("execution payload bid below minimum"), client.ErrInconsistentResult)
+		}
 	}
 
-	if proposal.ExecutionValue == nil {
+	if !checkable {
+		clearExecutionValue(proposal, metadata)
+
 		return nil
 	}
 
@@ -298,29 +321,130 @@ func validateEPBSProposalExecutionValue(proposal *api.VersionedEPBSProposal,
 	// the payment the proposer actually collects.  Both ends of that bracket
 	// are bound to the signed bid, so a value inside it is accepted rather than
 	// failing the proposal over a reading of an ambiguous sentence.
+	payment := min(bid.ExecutionPayment, valuePaymentCap)
 	gwei := big.NewInt(1_000_000_000)
-	low := value.Mul(value, gwei)
-	high := total.Mul(total, gwei)
-	if proposal.ExecutionValue.Cmp(low) < 0 || proposal.ExecutionValue.Cmp(high) > 0 {
-		return errors.Join(errors.New("execution payload value does not match bid"), client.ErrInconsistentResult)
+	low := new(big.Int).Mul(value, gwei)
+	high := new(big.Int).Add(value, new(big.Int).SetUint64(uint64(payment)))
+	high.Mul(high, gwei)
+	mismatch := errors.Join(errors.New("execution payload value does not match bid"), client.ErrInconsistentResult)
+	outsideBid := func(reported *big.Int) bool {
+		return reported.Cmp(low) < 0 || reported.Cmp(high) > 0
+	}
+	if proposal.ExecutionValue != nil && outsideBid(proposal.ExecutionValue) {
+		return mismatch
+	}
+
+	// The node may send the value as a header, a JSON body key, or both, and
+	// Metadata passes every copy on, so each copy it sends is held to the range
+	// on its own.  Either may be absent.  Checking only one would let a node
+	// hand callers an out-of-range figure through the other.
+	for key, raw := range metadata {
+		if !isExecutionValueKey(key) {
+			continue
+		}
+		text, isString := raw.(string)
+		if !isString {
+			return errors.Join(fmt.Errorf("%s is not a string", key), client.ErrInconsistentResult)
+		}
+		reported, err := parseProposalValue(key, text)
+		if err != nil {
+			return errors.Join(err, client.ErrInconsistentResult)
+		}
+		if outsideBid(reported) {
+			return mismatch
+		}
 	}
 
 	return nil
 }
 
-func builderEntryForURL(config *gloas.BuilderConfig, builderURL string) *gloas.BuilderEntry {
-	var entry *gloas.BuilderEntry
-	for _, candidate := range config.Builders {
-		if string(candidate.URL) == builderURL {
-			if entry != nil {
-				return nil
-			}
+// bidPolicy is a floor a bid has to clear and the cap its execution payment
+// counts up to.
+type bidPolicy struct {
+	minBid     phase0.Gwei
+	maxPayment phase0.Gwei
+}
 
-			entry = candidate
+// clearExecutionValue withholds an execution value that could not be checked
+// against the signed bid.  The response metadata holds every response header and,
+// for JSON, every top-level body key, so dropping the typed field alone would leave
+// the same unverified number reachable through Metadata with nothing marking it
+// unchecked.
+func clearExecutionValue(proposal *api.VersionedEPBSProposal, metadata map[string]any) {
+	proposal.ExecutionValue = nil
+
+	for key := range metadata {
+		if isExecutionValueKey(key) {
+			delete(metadata, key)
+		}
+	}
+}
+
+// isExecutionValueKey reports whether a Metadata key holds a copy of the
+// reported execution value: the header or the JSON body key, in any case.
+// Metadata merges both, so a body key can carry either name.
+func isExecutionValueKey(key string) bool {
+	return strings.EqualFold(key, "Eth-Execution-Payload-Value") || strings.EqualFold(key, "execution_payload_value")
+}
+
+// maxConfiguredExecutionPayment returns the largest execution payment any entry
+// in the config permits, which is an upper bound on what the proposer can collect
+// from a bid that cannot be attributed to one of them.  It is 0 when no builders
+// are configured, since then no payment is permitted at all.
+func maxConfiguredExecutionPayment(config *gloas.BuilderConfig) phase0.Gwei {
+	maximum := phase0.Gwei(0)
+	for _, entry := range config.Builders {
+		if entry != nil && entry.MaxExecutionPayment > maximum {
+			maximum = entry.MaxExecutionPayment
 		}
 	}
 
-	return entry
+	return maximum
+}
+
+// builderEntriesForURL returns the entries the returned Eth-Builder-Url names:
+// those whose URL matches it exactly or once both are normalised, because
+// Lighthouse returns the URL re-serialised from a parsed form and so returns
+// the same string for entries that differ only in that form.
+func builderEntriesForURL(config *gloas.BuilderConfig, builderURL string) []*gloas.BuilderEntry {
+	normalized, valid := normalizedBuilderURL(builderURL)
+
+	var entries []*gloas.BuilderEntry
+	for _, entry := range config.Builders {
+		if entry == nil {
+			continue
+		}
+		entryURL := string(entry.URL)
+		if entryURL == builderURL {
+			entries = append(entries, entry)
+
+			continue
+		}
+		if candidate, isValid := normalizedBuilderURL(entryURL); valid && isValid && candidate == normalized {
+			entries = append(entries, entry)
+		}
+	}
+
+	return entries
+}
+
+// normalizedBuilderURL lowercases the scheme and host, drops the scheme's
+// default port and writes an empty path as a slash, which is the form
+// Lighthouse returns.  Path, query, fragment and userinfo are compared as they
+// are, except that Go's serialiser drops an empty fragment.
+func normalizedBuilderURL(builderURL string) (string, bool) {
+	parsed, err := url.Parse(builderURL)
+	if err != nil || parsed.Host == "" {
+		return "", false
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Host = strings.TrimSuffix(parsed.Host, map[string]string{"http": ":80", "https": ":443"}[parsed.Scheme])
+	if parsed.Path == "" {
+		parsed.Path = "/"
+	}
+
+	return parsed.String(), true
 }
 
 func headerValue(headers map[string]string, name string) string {
@@ -403,6 +527,17 @@ func validateBuilderConfig(config *gloas.BuilderConfig, slot phase0.Slot) error 
 		}
 		if len(builder.BuilderPubkeys) > 64 {
 			return errors.Join(fmt.Errorf("builder %d has too many public keys", i), client.ErrInvalidOptions)
+		}
+		// beacon-APIs lets entries share a url, but not both a url and auth data.
+		// It gives no URL equivalence for this rule, so URLs are compared as
+		// supplied; a builder bid whose URL normalises to both applies both.
+		for j, earlier := range config.Builders[:i] {
+			if bytes.Equal(earlier.URL, builder.URL) && bytes.Equal(earlier.Auth.Message.Data, auth.Message.Data) {
+				return errors.Join(
+					fmt.Errorf("builder %d has the same URL and authorization data as builder %d", i, j),
+					client.ErrInvalidOptions,
+				)
+			}
 		}
 	}
 
@@ -582,30 +717,40 @@ func populateEPBSProposalValuesFromHeaders(proposal *api.VersionedEPBSProposal,
 			continue
 		}
 
-		// Bound the input before parsing it.  big.Int.SetString is quadratic in
-		// the length of its input, and this is a response header, so its length
-		// is chosen by the node: a multi-megabyte value takes minutes to parse,
-		// and it is parsed after the request's own deadline has been released,
-		// so no caller timeout interrupts it.  A block's worth of wei needs 30
-		// digits at the very most, well inside this.
-		if len(v) > maxProposalValueDigits {
-			return fmt.Errorf("proposal header %s has %d digits; more than the %d a value can need",
-				k, len(v), maxProposalValueDigits)
-		}
-
-		value, isValid := new(big.Int).SetString(v, 10)
-		if !isValid {
-			return fmt.Errorf("proposal header %s %s not a valid integer", k, v)
-		}
-
-		if value.Sign() < 0 {
-			return fmt.Errorf("proposal header %s %s is negative", k, v)
+		value, err := parseProposalValue("proposal header "+k, v)
+		if err != nil {
+			return err
 		}
 
 		*target = value
 	}
 
 	return nil
+}
+
+// parseProposalValue parses a value in wei that the node reported, named by
+// name in any error.
+func parseProposalValue(name string, v string) (*big.Int, error) {
+	// Bound the input before parsing it.  big.Int.SetString is quadratic in the
+	// length of its input, and the node chooses that length: a multi-megabyte
+	// value can take minutes to parse, and it is parsed after the request's own
+	// deadline has been released, so no caller timeout interrupts it.  A block's
+	// worth of wei needs 30 digits at the very most, well inside this.
+	if len(v) > maxProposalValueDigits {
+		return nil, fmt.Errorf("%s is %d characters long; more than the %d a value can need",
+			name, len(v), maxProposalValueDigits)
+	}
+
+	value, isValid := new(big.Int).SetString(v, 10)
+	if !isValid {
+		return nil, fmt.Errorf("%s %s not a valid integer", name, v)
+	}
+
+	if value.Sign() < 0 {
+		return nil, fmt.Errorf("%s %s is negative", name, v)
+	}
+
+	return value, nil
 }
 
 // epbsPayloadIncludedFromHeaders reads the payload-inclusion flag from the

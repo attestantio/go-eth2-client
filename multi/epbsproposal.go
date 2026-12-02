@@ -34,7 +34,7 @@ func (s *Service) EPBSProposal(ctx context.Context,
 		}
 
 		return proposal, nil
-	}, nil)
+	}, failOverUnlessInvalidOptions)
 	if err != nil {
 		return nil, err
 	}
