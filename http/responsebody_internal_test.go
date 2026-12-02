@@ -244,3 +244,55 @@ func TestEPBSResponseLimits(t *testing.T) {
 		})
 	}
 }
+
+// TestResponseContentType pins the one place that reads a response's
+// Content-Type, shared by the response limit and by decoding.
+func TestResponseContentType(t *testing.T) {
+	tests := []struct {
+		name     string
+		values   []string
+		expected ContentType
+		err      string
+	}{
+		{name: "Missing", err: "no content type supplied in response"},
+		{name: "PresentWithoutValues", values: []string{}, err: "malformed content type (0 entries)"},
+		{name: "Empty", values: []string{""}, err: "no content type supplied"},
+		{name: "Repeated", values: []string{"application/json", "application/json"}, err: "malformed content type (2 entries)"},
+		{name: "Unrecognised", values: []string{"text/plain"}, err: "unrecognised content type text/plain"},
+		{name: "SSZ", values: []string{"application/octet-stream"}, expected: ContentTypeSSZ},
+		{name: "JSONWithParameters", values: []string{"application/json; charset=utf-8"}, expected: ContentTypeJSON},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resp := &http.Response{Header: http.Header{}}
+			if test.values != nil {
+				resp.Header["Content-Type"] = test.values
+			}
+
+			contentType, err := responseContentType(resp)
+			if test.err != "" {
+				require.EqualError(t, err, test.err)
+				require.Equal(t, ContentTypeUnknown, contentType)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, test.expected, contentType)
+			}
+		})
+	}
+}
+
+// TestPopulateContentTypeEmptyBody checks that only a missing Content-Type on
+// an empty body is accepted as JSON, not any other Content-Type error.
+func TestPopulateContentTypeEmptyBody(t *testing.T) {
+	res := &httpResponse{}
+	require.NoError(t, populateContentType(res, &http.Response{Header: http.Header{}}))
+	require.Equal(t, ContentTypeJSON, res.contentType)
+
+	res = &httpResponse{body: []byte("{}")}
+	require.EqualError(t, populateContentType(res, &http.Response{Header: http.Header{}}), "no content type supplied in response")
+
+	res = &httpResponse{}
+	repeated := http.Header{"Content-Type": {"application/json", "application/json"}}
+	require.EqualError(t, populateContentType(res, &http.Response{Header: repeated}), "malformed content type (2 entries)")
+}

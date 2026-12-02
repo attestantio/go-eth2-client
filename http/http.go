@@ -253,11 +253,7 @@ type responseLimit struct {
 }
 
 func readResponseBody(resp *http.Response, limits responseLimit) ([]byte, error) {
-	// populateContentType rejects a repeated Content-Type, so it is unknown here too.
-	contentType := ContentTypeUnknown
-	if values := resp.Header.Values("Content-Type"); len(values) == 1 {
-		contentType, _ = ParseFromMediaType(values[0])
-	}
+	contentType, _ := responseContentType(resp)
 
 	var limit int
 	switch contentType {
@@ -494,32 +490,36 @@ func populateHeaders(res *httpResponse, resp *http.Response) {
 	}
 }
 
+// errNoContentType is returned by responseContentType when the response has no Content-Type.
+var errNoContentType = errors.New("no content type supplied in response")
+
+// responseContentType returns the encoding a response declares.  A missing,
+// repeated or unrecognised Content-Type returns ContentTypeUnknown and an error.
+func responseContentType(resp *http.Response) (ContentType, error) {
+	values, exists := resp.Header["Content-Type"]
+	switch {
+	case !exists:
+		return ContentTypeUnknown, errNoContentType
+	case len(values) == 1:
+		return ParseFromMediaType(values[0])
+	default:
+		return ContentTypeUnknown, fmt.Errorf("malformed content type (%d entries)", len(values))
+	}
+}
+
 func populateContentType(res *httpResponse, resp *http.Response) error {
-	respContentTypes, exists := resp.Header["Content-Type"]
-	if !exists {
-		if len(res.body) == 0 {
-			// There's no body to decode.  Some servers don't send a content type in this
-			// situation, but it doesn't matter anyway; set it to JSON and return.
-			res.contentType = ContentTypeJSON
-
-			return nil
-		}
-
-		return errors.New("no content type supplied in response")
-	}
-
-	if len(respContentTypes) != 1 {
-		return fmt.Errorf("malformed content type (%d entries)", len(respContentTypes))
-	}
-
 	var err error
 
-	res.contentType, err = ParseFromMediaType(respContentTypes[0])
-	if err != nil {
-		return err
+	res.contentType, err = responseContentType(resp)
+	if errors.Is(err, errNoContentType) && len(res.body) == 0 {
+		// There's no body to decode.  Some servers don't send a content type in this
+		// situation, but it doesn't matter anyway; set it to JSON and return.
+		res.contentType = ContentTypeJSON
+
+		return nil
 	}
 
-	return nil
+	return err
 }
 
 func metadataFromHeaders(headers map[string]string) map[string]any {
