@@ -246,7 +246,13 @@ type httpResponse struct {
 	body             []byte
 }
 
-// responseLimit bounds a response body by its encoding.  Zero leaves that encoding unbounded.
+// responseLimit bounds a response body by its encoding.  A body labelled SSZ or
+// JSON gets that encoding's limit, and zero leaves it unbounded.  A body with a
+// missing, repeated or unrecognised Content-Type gets the smaller non-zero limit,
+// so responseLimit{json: 4} bounds an unlabelled body but not one labelled SSZ.
+// The node chooses the label, so it can always claim the larger of the two
+// limits, or no limit if one encoding is left unbounded; each limit must
+// therefore be one the process can survive.
 type responseLimit struct {
 	ssz  int
 	json int
