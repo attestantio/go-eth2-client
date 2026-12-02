@@ -15,6 +15,8 @@ package http
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,14 +314,47 @@ func TestPopulateContentTypeEmptyBody(t *testing.T) {
 	require.EqualError(t, populateContentType(res, &http.Response{Header: repeated}), "malformed content type (2 entries)")
 }
 
-// declaredLengthService returns a synced service whose node answers every
-// request with the given Content-Type and a declared length of declared bytes,
-// then sends no body.  A length above the limit fails before the body is read;
-// one within it fails on the truncated read, so no test body is allocated.
-func declaredLengthService(t *testing.T, contentType string, declared int) *Service {
+// recordedRequest is what a declaredLengthService node received.
+type recordedRequest struct {
+	method           string
+	path             string
+	query            string
+	contentType      string
+	accept           string
+	consensusVersion string
+	body             []byte
+	bodyErr          error
+}
+
+// declaredLengthService returns a synced service whose node records the request,
+// then answers with the given Content-Type and a declared length of declared
+// bytes and sends no body.  A length above the limit fails before the body is
+// read; one within it fails on the truncated read, so no test body is allocated.
+func declaredLengthService(t *testing.T,
+	contentType string,
+	declared int,
+	enforceJSON bool,
+) (*Service, <-chan recordedRequest) {
 	t.Helper()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// Buffered and never blocking, so an unexpected extra request cannot hang
+	// the server; callers assert exactly one arrived.
+	requests := make(chan recordedRequest, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		select {
+		case requests <- recordedRequest{
+			method:           r.Method,
+			path:             r.URL.Path,
+			query:            r.URL.RawQuery,
+			contentType:      r.Header.Get("Content-Type"),
+			accept:           r.Header.Get("Accept"),
+			consensusVersion: r.Header.Get("Eth-Consensus-Version"),
+			body:             body,
+			bodyErr:          err,
+		}:
+		default:
+		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Content-Length", strconv.Itoa(declared))
 		w.WriteHeader(http.StatusOK)
@@ -334,38 +369,95 @@ func declaredLengthService(t *testing.T, contentType string, declared int) *Serv
 		base:             base,
 		client:           server.Client(),
 		timeout:          time.Second,
+		enforceJSON:      enforceJSON,
 		connectionActive: true,
 		connectionSynced: true,
-	}
+	}, requests
 }
 
-// TestEPBSProposalResponseLimit checks the limits EPBSProposal passes for an
-// SSZ request: the node's SSZ answer is held to 256MiB and its JSON answer to
-// 512MiB, whichever encoding was requested.
+// TestEPBSProposalResponseLimit checks the limits EPBSProposal passes: the
+// node's SSZ answer is held to 256MiB and its JSON answer to 512MiB, whichever
+// encoding was requested.
 func TestEPBSProposalResponseLimit(t *testing.T) {
-	const declared = 300 * 1024 * 1024
+	const (
+		sszLimit  = 256 * 1024 * 1024
+		jsonLimit = 512 * 1024 * 1024
+	)
 	includePayload := true
+	config := &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{}}
+	sszBody, err := config.MarshalSSZ()
+	require.NoError(t, err)
+	jsonBody, err := json.Marshal(config)
+	require.NoError(t, err)
 
 	tests := []struct {
-		name        string
-		contentType string
-		err         string
+		name         string
+		enforceJSON  bool
+		responseType string
+		declared     int
+		err          string
 	}{
-		{name: "SSZ", contentType: "application/octet-stream", err: "response body exceeds 268435456 bytes"},
-		{name: "JSON", contentType: "application/json", err: "unexpected EOF"},
+		{
+			name:         "SSZRequestSSZAnswerAboveSSZLimit",
+			responseType: "application/octet-stream",
+			declared:     sszLimit + 1,
+			err:          "response body exceeds 268435456 bytes",
+		},
+		{
+			name:         "SSZRequestJSONAnswerAboveSSZLimit",
+			responseType: "application/json",
+			declared:     sszLimit + 1,
+			err:          "failed to read POST response\nunexpected EOF",
+		},
+		{
+			name:         "SSZRequestJSONAnswerAboveJSONLimit",
+			responseType: "application/json",
+			declared:     jsonLimit + 1,
+			err:          "response body exceeds 536870912 bytes",
+		},
+		{
+			name:         "JSONRequestSSZAnswerAboveSSZLimit",
+			enforceJSON:  true,
+			responseType: "application/octet-stream",
+			declared:     sszLimit + 1,
+			err:          "response body exceeds 268435456 bytes",
+		},
+		{
+			name:         "JSONRequestJSONAnswerAboveJSONLimit",
+			enforceJSON:  true,
+			responseType: "application/json",
+			declared:     jsonLimit + 1,
+			err:          "response body exceeds 536870912 bytes",
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			s := declaredLengthService(t, test.contentType, declared)
+			s, requests := declaredLengthService(t, test.responseType, test.declared, test.enforceJSON)
 			_, err := s.EPBSProposal(context.Background(), &api.EPBSProposalOpts{
 				Slot:           60300,
-				BuilderConfig:  &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{}},
+				BuilderConfig:  config,
 				IncludePayload: &includePayload,
 			})
 			require.ErrorContains(t, err, test.err)
-			if test.name == "JSON" {
-				require.NotContains(t, err.Error(), "response body exceeds")
+
+			require.Len(t, requests, 1)
+			request := <-requests
+			require.NoError(t, request.bodyErr)
+			require.Equal(t, http.MethodPost, request.method)
+			require.Equal(t, "/eth/v4/validator/blocks/60300", request.path)
+			query, err := url.ParseQuery(request.query)
+			require.NoError(t, err)
+			require.Equal(t, []string{"true"}, query["include_payload"])
+			require.Equal(t, "gloas", request.consensusVersion)
+			if test.enforceJSON {
+				require.Equal(t, "application/json", request.contentType)
+				require.Equal(t, "application/json", request.accept)
+				require.JSONEq(t, string(jsonBody), string(request.body))
+			} else {
+				require.Equal(t, "application/octet-stream", request.contentType)
+				require.Equal(t, "application/octet-stream", request.accept)
+				require.Equal(t, sszBody, request.body)
 			}
 		})
 	}
@@ -374,44 +466,93 @@ func TestEPBSProposalResponseLimit(t *testing.T) {
 // TestEPBSFetchResponseLimits checks the limits the ePBS fetch endpoints pass:
 // an SSZ answer is held to 64MiB and a JSON answer to 128MiB.
 func TestEPBSFetchResponseLimits(t *testing.T) {
-	const declared = 100 * 1024 * 1024
+	const (
+		sszLimit   = 64 * 1024 * 1024
+		jsonLimit  = 128 * 1024 * 1024
+		sszOrJSON  = "application/octet-stream;q=1,application/json;q=0.9"
+		jsonAccept = "application/json"
+	)
 	ctx := context.Background()
 
-	endpoints := map[string]func(s *Service) error{
-		"ExecutionPayloadEnvelope": func(s *Service) error {
-			_, err := s.ExecutionPayloadEnvelope(ctx, &api.ExecutionPayloadEnvelopeOpts{
-				Slot:            60300,
-				BeaconBlockRoot: phase0.Root{0x01},
-			})
+	endpoints := []struct {
+		name   string
+		path   string
+		query  string
+		accept string
+		call   func(s *Service) error
+	}{
+		{
+			name:   "ExecutionPayloadEnvelope",
+			path:   "/eth/v1/validator/execution_payload_envelopes/60300/0x0100000000000000000000000000000000000000000000000000000000000000",
+			accept: sszOrJSON,
+			call: func(s *Service) error {
+				_, err := s.ExecutionPayloadEnvelope(ctx, &api.ExecutionPayloadEnvelopeOpts{
+					Slot:            60300,
+					BeaconBlockRoot: phase0.Root{0x01},
+				})
 
-			return err
+				return err
+			},
 		},
-		"SignedExecutionPayloadEnvelope": func(s *Service) error {
-			_, err := s.SignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{Block: "head"})
+		{
+			name:   "SignedExecutionPayloadEnvelope",
+			path:   "/eth/v1/beacon/execution_payload_envelopes/head",
+			accept: sszOrJSON,
+			call: func(s *Service) error {
+				_, err := s.SignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{Block: "head"})
 
-			return err
+				return err
+			},
 		},
-		"PayloadAttestationData": func(s *Service) error {
-			_, err := s.PayloadAttestationData(ctx, &api.PayloadAttestationDataOpts{Slot: 60300})
+		{
+			name:   "PayloadAttestationData",
+			path:   "/eth/v1/validator/payload_attestation_data",
+			query:  "slot=60300",
+			accept: sszOrJSON,
+			call: func(s *Service) error {
+				_, err := s.PayloadAttestationData(ctx, &api.PayloadAttestationDataOpts{Slot: 60300})
 
-			return err
+				return err
+			},
 		},
-		"PayloadAttestationPool": func(s *Service) error {
-			_, err := s.PayloadAttestationPool(ctx, &api.PayloadAttestationPoolOpts{})
+		{
+			name:   "PayloadAttestationPool",
+			path:   "/eth/v1/beacon/pool/payload_attestations",
+			accept: jsonAccept,
+			call: func(s *Service) error {
+				_, err := s.PayloadAttestationPool(ctx, &api.PayloadAttestationPoolOpts{})
 
-			return err
+				return err
+			},
 		},
 	}
 
-	for name, call := range endpoints {
-		t.Run(name+"/SSZ", func(t *testing.T) {
-			err := call(declaredLengthService(t, "application/octet-stream", declared))
-			require.ErrorContains(t, err, "response body exceeds 67108864 bytes")
-		})
-		t.Run(name+"/JSON", func(t *testing.T) {
-			err := call(declaredLengthService(t, "application/json", declared))
-			require.ErrorContains(t, err, "unexpected EOF")
-			require.NotContains(t, err.Error(), "response body exceeds")
-		})
+	answers := []struct {
+		name         string
+		responseType string
+		declared     int
+		err          string
+	}{
+		{name: "SSZAboveSSZLimit", responseType: "application/octet-stream", declared: sszLimit + 1, err: "response body exceeds 67108864 bytes"},
+		{name: "JSONAboveSSZLimit", responseType: "application/json", declared: sszLimit + 1, err: "failed to read GET response\nunexpected EOF"},
+		{name: "JSONAboveJSONLimit", responseType: "application/json", declared: jsonLimit + 1, err: "response body exceeds 134217728 bytes"},
+	}
+
+	for _, endpoint := range endpoints {
+		for _, answer := range answers {
+			t.Run(endpoint.name+"/"+answer.name, func(t *testing.T) {
+				s, requests := declaredLengthService(t, answer.responseType, answer.declared, false)
+				require.ErrorContains(t, endpoint.call(s), answer.err)
+
+				require.Len(t, requests, 1)
+				request := <-requests
+				require.NoError(t, request.bodyErr)
+				require.Equal(t, http.MethodGet, request.method)
+				require.Equal(t, endpoint.path, request.path)
+				require.Equal(t, endpoint.query, request.query)
+				require.Equal(t, endpoint.accept, request.accept)
+				require.Empty(t, request.body)
+			})
+		}
 	}
 }
