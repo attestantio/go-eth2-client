@@ -25,6 +25,7 @@ import (
 
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
+	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -364,6 +365,51 @@ func TestEPBSProposalResponseLimit(t *testing.T) {
 			if test.name == "JSON" {
 				require.NotContains(t, err.Error(), "response body exceeds")
 			}
+		})
+	}
+}
+
+// TestEPBSFetchResponseLimits checks the limits the ePBS fetch endpoints pass:
+// an SSZ answer is held to 64MiB and a JSON answer to 128MiB.
+func TestEPBSFetchResponseLimits(t *testing.T) {
+	const declared = 100 * 1024 * 1024
+	ctx := context.Background()
+
+	endpoints := map[string]func(s *Service) error{
+		"ExecutionPayloadEnvelope": func(s *Service) error {
+			_, err := s.ExecutionPayloadEnvelope(ctx, &api.ExecutionPayloadEnvelopeOpts{
+				Slot:            60300,
+				BeaconBlockRoot: phase0.Root{0x01},
+			})
+
+			return err
+		},
+		"SignedExecutionPayloadEnvelope": func(s *Service) error {
+			_, err := s.SignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{Block: "head"})
+
+			return err
+		},
+		"PayloadAttestationData": func(s *Service) error {
+			_, err := s.PayloadAttestationData(ctx, &api.PayloadAttestationDataOpts{Slot: 60300})
+
+			return err
+		},
+		"PayloadAttestationPool": func(s *Service) error {
+			_, err := s.PayloadAttestationPool(ctx, &api.PayloadAttestationPoolOpts{})
+
+			return err
+		},
+	}
+
+	for name, call := range endpoints {
+		t.Run(name+"/SSZ", func(t *testing.T) {
+			err := call(declaredLengthService(t, "application/octet-stream", declared))
+			require.ErrorContains(t, err, "response body exceeds 67108864 bytes")
+		})
+		t.Run(name+"/JSON", func(t *testing.T) {
+			err := call(declaredLengthService(t, "application/json", declared))
+			require.ErrorContains(t, err, "unexpected EOF")
+			require.NotContains(t, err.Error(), "response body exceeds")
 		})
 	}
 }
