@@ -22,6 +22,7 @@ dev:
   - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
   - add VersionedEPBSProposal.ExecutionPayloadBid()
   - stop multi EPBSProposal failing over and deactivating clients when called with nil or invalid options, as for SubmitProposerPreferences
+  - fix a data race in the mock client, where New wrote a logger shared by every mock while the shutdown goroutine of a mock with a cancelled context read it
 
 0.30.3:
  - stop bounding all post response sizes and only filter for new epbs endpoints 
