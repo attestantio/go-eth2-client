@@ -18,11 +18,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/attestantio/go-eth2-client/api"
+	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -226,15 +228,25 @@ func TestEPBSResponseLimits(t *testing.T) {
 	const maxResponsePeakAllocation = 1024 * 1024 * 1024
 
 	tests := []struct {
-		name  string
-		limit responseLimit
+		name     string
+		limit    responseLimit
+		expected responseLimit
 	}{
-		{name: "Fetch", limit: epbsResponseLimit},
-		{name: "Proposal", limit: epbsProposalResponseLimit},
+		{
+			name:     "Fetch",
+			limit:    epbsResponseLimit,
+			expected: responseLimit{ssz: 64 * 1024 * 1024, json: 128 * 1024 * 1024},
+		},
+		{
+			name:     "Proposal",
+			limit:    epbsProposalResponseLimit,
+			expected: responseLimit{ssz: 256 * 1024 * 1024, json: 512 * 1024 * 1024},
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.expected, test.limit)
 			// Zero would leave the encoding unbounded.
 			require.Positive(t, test.limit.ssz)
 			require.Positive(t, test.limit.json)
@@ -295,4 +307,63 @@ func TestPopulateContentTypeEmptyBody(t *testing.T) {
 	res = &httpResponse{}
 	repeated := http.Header{"Content-Type": {"application/json", "application/json"}}
 	require.EqualError(t, populateContentType(res, &http.Response{Header: repeated}), "malformed content type (2 entries)")
+}
+
+// declaredLengthService returns a synced service whose node answers every
+// request with the given Content-Type and a declared length of declared bytes,
+// then sends no body.  A length above the limit fails before the body is read;
+// one within it fails on the truncated read, so no test body is allocated.
+func declaredLengthService(t *testing.T, contentType string, declared int) *Service {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Length", strconv.Itoa(declared))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	return &Service{
+		log:              zerolog.Nop(),
+		base:             base,
+		client:           server.Client(),
+		timeout:          time.Second,
+		connectionActive: true,
+		connectionSynced: true,
+	}
+}
+
+// TestEPBSProposalResponseLimit checks the limits EPBSProposal passes for an
+// SSZ request: the node's SSZ answer is held to 256MiB and its JSON answer to
+// 512MiB, whichever encoding was requested.
+func TestEPBSProposalResponseLimit(t *testing.T) {
+	const declared = 300 * 1024 * 1024
+	includePayload := true
+
+	tests := []struct {
+		name        string
+		contentType string
+		err         string
+	}{
+		{name: "SSZ", contentType: "application/octet-stream", err: "response body exceeds 268435456 bytes"},
+		{name: "JSON", contentType: "application/json", err: "unexpected EOF"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := declaredLengthService(t, test.contentType, declared)
+			_, err := s.EPBSProposal(context.Background(), &api.EPBSProposalOpts{
+				Slot:           60300,
+				BuilderConfig:  &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{}},
+				IncludePayload: &includePayload,
+			})
+			require.ErrorContains(t, err, test.err)
+			if test.name == "JSON" {
+				require.NotContains(t, err.Error(), "response body exceeds")
+			}
+		})
+	}
 }
