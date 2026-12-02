@@ -1,31 +1,29 @@
 dev:
+
+0.30.4:
+ - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML
  - fix a data race in the multi client, which read its lists of clients outside their lock when rechecking them
-  - add SubmitBuilderPreferences with JSON and SSZ support in http, multi and mock clients, reporting per-entry rejections as api.IndexedError
-    - add the Gloas BuilderPreferencesEntry type with JSON, YAML and SSZ support
-  - add gloas.MaxBuilderEntries, MaxBuilderURLSize and MaxBuilderAuthDataSize, used by the builder config and builder preferences validation
-  - EPBSProposal builder config errors now name the failed URL or authorization check, such as "builder 0 URL is not valid UTF-8" in place of "builder 0 has invalid URL"
-  - stop multi SubmitProposerPreferences failing over and deactivating clients when called with nil options
-    - http SubmitProposerPreferences now checks its options before checking the node is synced, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotSynced or ErrNotActive
-  - add BuildersProvider for POST /eth/v1/beacon/states/{state_id}/builders in http, multi and mock clients
-    - http Builders checks its options before checking the node is active, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotActive
-    - http Builders rejects an unknown builder status filter with ErrInvalidOptions, as every node answers 400 to it
-  - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML
-  - fix ePBS proposal validation so neither Eth-Builder-Url nor execution_payment can skip the minimum bid
-    - Eth-Builder-Url names every entry whose URL matches it exactly or after normalising scheme and host case, default port and an empty path, as Lighthouse returns it
-    - a builder bid from a URL several entries share must clear every one of their min_bid values, each with its own payment cap
-    - an unattributed builder bid is held to the top-level min_bid, with its payment counted up to the largest cap in the config
-  - reject an ePBS builder config in which two entries share both URL and authorization data
-  - keep the node's execution value for self-built ePBS proposals
-  - check the reported execution value of a builder bid with no execution payment against the bid, whatever Eth-Builder-Url the node returned
-  - remove a withheld ePBS execution value from Response.Metadata as well as from ExecutionValue
-  - check every copy of a builder bid's execution value in Response.Metadata against the bid when the bid allows it, and remove every copy when it does not, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
-  - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
-  - add VersionedEPBSProposal.ExecutionPayloadBid()
-  - stop multi EPBSProposal failing over and deactivating clients when called with nil or invalid options, as for SubmitProposerPreferences
-  - pick the response size limit for ePBS endpoints from the encoding the node returned, so a JSON block production response to an SSZ request gets the JSON limit
-  - reject a response whose declared Content-Length is above its size limit before reading the body
-  - give a response with a missing, repeated or unrecognised Content-Type the smaller of its SSZ and JSON size limits
-  - allow ePBS fetch endpoints 128MiB for JSON responses, twice their 64MiB SSZ limit
+ - add SubmitBuilderPreferences with JSON and SSZ support in http, multi and mock clients, reporting per-entry rejections as api.IndexedError
+   - add the Gloas BuilderPreferencesEntry type with JSON, YAML and SSZ support
+ - add gloas.MaxBuilderEntries, MaxBuilderURLSize and MaxBuilderAuthDataSize, used by the builder config and builder preferences validation
+ - EPBSProposal builder config errors now name the failed URL or authorization check, such as "builder 0 URL is not valid UTF-8" in place of "builder 0 has invalid URL"
+ - stop multi SubmitProposerPreferences failing over and deactivating clients when called with nil options
+ - add BuildersProvider for POST /eth/v1/beacon/states/{state_id}/builders in http, multi and mock clients
+   - http Builders checks its options before checking the node is active, so nil or invalid options return ErrNoOptions or ErrInvalidOptions rather than ErrNotActive
+   - http Builders rejects an unknown builder status filter with ErrInvalidOptions, as every node answers 400 to it
+ - fix ePBS proposal validation so neither Eth-Builder-Url nor execution_payment can skip the minimum bid
+ - reject an ePBS builder config in which two entries share both URL and authorization data
+ - keep the node's execution value for self-built ePBS proposals
+ - check the reported execution value of a builder bid with no execution payment against the bid, whatever Eth-Builder-Url the node returned
+ - remove a withheld ePBS execution value from Response.Metadata as well as from ExecutionValue
+ - check every copy of a builder bid's execution value in Response.Metadata against the bid when the bid allows it, and remove every copy when it does not, the JSON body's execution_payload_value as well as the Eth-Execution-Payload-Value header
+ - VersionedEPBSProposal.Value() never returns nil: a missing or withheld component counts as zero; read ExecutionValue to tell unknown from zero
+ - add VersionedEPBSProposal.ExecutionPayloadBid()
+ - stop multi EPBSProposal failing over and deactivating clients when called with nil or invalid options, as for SubmitProposerPreferences
+ - pick the response size limit for ePBS endpoints from the encoding the node returned, so a JSON block production response to an SSZ request gets the JSON limit
+ - reject a response whose declared Content-Length is above its size limit before reading the body
+ - give a response with a missing, repeated or unrecognised Content-Type the smaller of its SSZ and JSON size limits
+ - allow ePBS fetch endpoints 128MiB for JSON responses, twice their 64MiB SSZ limit
 
 0.30.3:
  - stop bounding all post response sizes and only filter for new epbs endpoints 
