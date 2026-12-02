@@ -52,7 +52,7 @@ func (s *Service) post(ctx context.Context,
 	*httpResponse,
 	error,
 ) {
-	return s.postWithResponseLimit(ctx, endpoint, query, opts, body, contentType, headers, 0)
+	return s.postWithResponseLimit(ctx, endpoint, query, opts, body, contentType, headers, responseLimit{})
 }
 
 // postWithResponseLimit sends an HTTP POST request and bounds its response body when requested.
@@ -63,7 +63,7 @@ func (s *Service) postWithResponseLimit(ctx context.Context,
 	body io.Reader,
 	contentType ContentType,
 	headers map[string]string,
-	responseLimit int,
+	limit responseLimit,
 ) (
 	*httpResponse,
 	error,
@@ -145,7 +145,7 @@ func (s *Service) postWithResponseLimit(ctx context.Context,
 	}
 	populateHeaders(res, resp)
 
-	res.body, err = readResponseBody(resp.Body, responseLimit)
+	res.body, err = readResponseBody(resp, limit)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.Canceled):
@@ -246,12 +246,44 @@ type httpResponse struct {
 	body             []byte
 }
 
-func readResponseBody(body io.Reader, limit int) ([]byte, error) {
+// responseLimit bounds a response body by its encoding.  A body labelled SSZ or
+// JSON gets that encoding's limit, and zero leaves it unbounded.  A body with a
+// missing, repeated or unrecognised Content-Type gets the smaller non-zero limit,
+// so responseLimit{json: 4} bounds an unlabelled body but not one labelled SSZ.
+// The node chooses the label, so it can always claim the larger of the two
+// limits, or no limit if one encoding is left unbounded; each limit must
+// therefore be one the process can survive.
+type responseLimit struct {
+	ssz  int
+	json int
+}
+
+func readResponseBody(resp *http.Response, limits responseLimit) ([]byte, error) {
+	contentType, _ := responseContentType(resp)
+
+	var limit int
+	switch contentType {
+	case ContentTypeSSZ:
+		limit = limits.ssz
+	case ContentTypeJSON:
+		limit = limits.json
+	default:
+		// Decoding treats an unknown type as JSON, but the body could be
+		// either encoding, so bound memory by the smaller limit, ignoring an
+		// encoding left unbounded.
+		limit = min(limits.ssz, limits.json)
+		if limit <= 0 {
+			limit = max(limits.ssz, limits.json)
+		}
+	}
 	if limit <= 0 {
-		return io.ReadAll(body)
+		return io.ReadAll(resp.Body)
+	}
+	if resp.ContentLength > int64(limit) {
+		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +304,7 @@ func (s *Service) get(ctx context.Context,
 	*httpResponse,
 	error,
 ) {
-	return s.getWithResponseLimit(ctx, endpoint, query, opts, supportsSSZ, 0)
+	return s.getWithResponseLimit(ctx, endpoint, query, opts, supportsSSZ, responseLimit{})
 }
 
 //nolint:revive
@@ -281,7 +313,7 @@ func (s *Service) getWithResponseLimit(ctx context.Context,
 	query string,
 	opts *api.CommonOpts,
 	supportsSSZ bool,
-	responseLimit int,
+	limit responseLimit,
 ) (
 	*httpResponse,
 	error,
@@ -355,7 +387,7 @@ func (s *Service) getWithResponseLimit(ctx context.Context,
 	// require the calling function to be aware that it needs to close the body
 	// once it is done with it.  To avoid that complexity, we read here and store the
 	// body as a byte array.
-	res.body, err = readResponseBody(resp.Body, responseLimit)
+	res.body, err = readResponseBody(resp, limit)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.Canceled):
@@ -464,32 +496,36 @@ func populateHeaders(res *httpResponse, resp *http.Response) {
 	}
 }
 
+// errNoContentType is returned by responseContentType when the response has no Content-Type.
+var errNoContentType = errors.New("no content type supplied in response")
+
+// responseContentType returns the encoding a response declares.  A missing,
+// repeated or unrecognised Content-Type returns ContentTypeUnknown and an error.
+func responseContentType(resp *http.Response) (ContentType, error) {
+	values, exists := resp.Header["Content-Type"]
+	switch {
+	case !exists:
+		return ContentTypeUnknown, errNoContentType
+	case len(values) == 1:
+		return ParseFromMediaType(values[0])
+	default:
+		return ContentTypeUnknown, fmt.Errorf("malformed content type (%d entries)", len(values))
+	}
+}
+
 func populateContentType(res *httpResponse, resp *http.Response) error {
-	respContentTypes, exists := resp.Header["Content-Type"]
-	if !exists {
-		if len(res.body) == 0 {
-			// There's no body to decode.  Some servers don't send a content type in this
-			// situation, but it doesn't matter anyway; set it to JSON and return.
-			res.contentType = ContentTypeJSON
-
-			return nil
-		}
-
-		return errors.New("no content type supplied in response")
-	}
-
-	if len(respContentTypes) != 1 {
-		return fmt.Errorf("malformed content type (%d entries)", len(respContentTypes))
-	}
-
 	var err error
 
-	res.contentType, err = ParseFromMediaType(respContentTypes[0])
-	if err != nil {
-		return err
+	res.contentType, err = responseContentType(resp)
+	if errors.Is(err, errNoContentType) && len(res.body) == 0 {
+		// There's no body to decode.  Some servers don't send a content type in this
+		// situation, but it doesn't matter anyway; set it to JSON and return.
+		res.contentType = ContentTypeJSON
+
+		return nil
 	}
 
-	return nil
+	return err
 }
 
 func metadataFromHeaders(headers map[string]string) map[string]any {
