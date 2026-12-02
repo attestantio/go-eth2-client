@@ -134,6 +134,15 @@ func TestResponseLimitFollowsResponseEncoding(t *testing.T) {
 			body:  `{"a":"` + strings.Repeat("1", 1024) + `"}`,
 		},
 		{
+			// The unbounded read still reports a body cut short.
+			name:          "UnboundedTruncatedBody",
+			contentType:   "application/octet-stream",
+			contentLength: "1000",
+			limit:         &responseLimit{},
+			body:          "1234",
+			err:           "unexpected EOF",
+		},
+		{
 			name:          "DeclaredLengthAtLimit",
 			contentType:   "application/octet-stream",
 			contentLength: "4",
