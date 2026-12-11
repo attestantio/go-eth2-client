@@ -1,4 +1,6 @@
 dev:
+ - enforce the list limits of the Gloas progressive lists when decoding SSZ, as consensus-specs v1.7.0-beta.6 requires; a list over its limit is rejected
+   - the deposits of a Gloas block body, which the spec limits to 0, are not limited
 
 0.30.4:
  - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML

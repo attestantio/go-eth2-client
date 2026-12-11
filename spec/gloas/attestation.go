@@ -29,9 +29,9 @@ import (
 
 // Attestation is the Ethereum 2 attestation structure.
 type Attestation struct {
-	AggregationBits bitfield.Bitlist        `ssz-index:"0" ssz-type:"progressive-bitlist"`
+	AggregationBits bitfield.Bitlist        `dynssz-max:"MAX_VALIDATORS_PER_COMMITTEE*MAX_COMMITTEES_PER_SLOT" ssz-index:"0" ssz-max:"131072" ssz-type:"progressive-bitlist"`
 	Data            *phase0.AttestationData `ssz-index:"1"`
-	Signature       phase0.BLSSignature     `ssz-index:"2" ssz-size:"96"`
+	Signature       phase0.BLSSignature     `ssz-index:"2"                                                     ssz-size:"96"`
 	// CommitteeBits is Bitvector[MAX_COMMITTEES_PER_SLOT], so its width follows the
 	// preset: 8 bytes at mainnet, 1 on the minimal preset.  As with
 	// PayloadAttestation.AggregationBits, its BitAt, SetBitAt and Len methods are

@@ -38,14 +38,14 @@ type ExecutionPayload struct {
 	GasLimit        uint64                     `ssz-index:"7"`
 	GasUsed         uint64                     `ssz-index:"8"`
 	Timestamp       uint64                     `ssz-index:"9"`
-	ExtraData       []byte                     `dynssz-max:"MAX_EXTRA_DATA_BYTES" ssz-index:"10"                               ssz-max:"32"`
-	BaseFeePerGas   *uint256.Int               `ssz-index:"11"                    ssz-type:"uint256"`
+	ExtraData       []byte                     `dynssz-max:"MAX_EXTRA_DATA_BYTES"           ssz-index:"10"              ssz-max:"32"`
+	BaseFeePerGas   *uint256.Int               `ssz-index:"11"                              ssz-type:"uint256"`
 	BlockHash       phase0.Hash32              `ssz-index:"12"`
-	Transactions    []bellatrix.Transaction    `ssz-index:"13"                    ssz-type:"progressive-list,progressive-list"`
-	Withdrawals     []*capella.Withdrawal      `ssz-index:"14"                    ssz-type:"progressive-list"`
+	Transactions    []bellatrix.Transaction    `dynssz-max:"MAX_TRANSACTIONS_PER_PAYLOAD,?" ssz-index:"13"              ssz-max:"1048576,?" ssz-type:"progressive-list,progressive-list"`
+	Withdrawals     []*capella.Withdrawal      `dynssz-max:"MAX_WITHDRAWALS_PER_PAYLOAD"    ssz-index:"14"              ssz-max:"16"        ssz-type:"progressive-list"`
 	BlobGasUsed     uint64                     `ssz-index:"15"`
 	ExcessBlobGas   uint64                     `ssz-index:"16"`
-	BlockAccessList BlockAccessList            `ssz-index:"17"                    ssz-type:"progressive-list"`
+	BlockAccessList BlockAccessList            `ssz-index:"17"                              ssz-type:"progressive-list"`
 	SlotNumber      uint64                     `ssz-index:"18"`
 }
 

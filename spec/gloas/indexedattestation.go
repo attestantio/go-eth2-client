@@ -29,9 +29,9 @@ import (
 // IndexedAttestation provides a signed attestation with a list of attesting indices.
 type IndexedAttestation struct {
 	// Currently using primitives as sszgen does not handle []ValidatorIndex
-	AttestingIndices []uint64                `ssz-index:"0" ssz-type:"progressive-list"`
+	AttestingIndices []uint64                `dynssz-max:"MAX_VALIDATORS_PER_COMMITTEE*MAX_COMMITTEES_PER_SLOT" ssz-index:"0" ssz-max:"131072" ssz-type:"progressive-list"`
 	Data             *phase0.AttestationData `ssz-index:"1"`
-	Signature        phase0.BLSSignature     `ssz-index:"2" ssz-size:"96"`
+	Signature        phase0.BLSSignature     `ssz-index:"2"                                                     ssz-size:"96"`
 }
 
 // indexedAttestationJSON is the spec representation of the struct.
