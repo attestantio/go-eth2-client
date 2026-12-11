@@ -22,11 +22,11 @@ import (
 
 // ExecutionRequests represents the execution layer triggered requests of a payload (EIP-8282).
 type ExecutionRequests struct {
-	Deposits        []*electra.DepositRequest       `ssz-index:"0" ssz-type:"progressive-list"`
-	Withdrawals     []*electra.WithdrawalRequest    `ssz-index:"1" ssz-type:"progressive-list"`
-	Consolidations  []*electra.ConsolidationRequest `ssz-index:"2" ssz-type:"progressive-list"`
-	BuilderDeposits []*BuilderDepositRequest        `ssz-index:"3" ssz-type:"progressive-list"`
-	BuilderExits    []*BuilderExitRequest           `ssz-index:"4" ssz-type:"progressive-list"`
+	Deposits        []*electra.DepositRequest       `ssz-index:"0"                                         ssz-type:"progressive-list"`
+	Withdrawals     []*electra.WithdrawalRequest    `dynssz-max:"MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD"      ssz-index:"1"               ssz-max:"16" ssz-type:"progressive-list"`
+	Consolidations  []*electra.ConsolidationRequest `dynssz-max:"MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD"   ssz-index:"2"               ssz-max:"2"  ssz-type:"progressive-list"`
+	BuilderDeposits []*BuilderDepositRequest        `dynssz-max:"MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" ssz-index:"3"               ssz-max:"64" ssz-type:"progressive-list"`
+	BuilderExits    []*BuilderExitRequest           `dynssz-max:"MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD"    ssz-index:"4"               ssz-max:"16" ssz-type:"progressive-list"`
 }
 
 // String returns a string version of the structure.

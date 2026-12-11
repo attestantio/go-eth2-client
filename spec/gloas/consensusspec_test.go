@@ -344,6 +344,110 @@ func TestConsensusSpec(t *testing.T) {
 	}
 }
 
+// TestConsensusSpecLimits tests the list limits of the types against the ssz_limit suite of the
+// Ethereum consensus spec tests: a list filled to its limit must decode, and one over it must not.
+func TestConsensusSpecLimits(t *testing.T) {
+	if os.Getenv("CONSENSUS_SPEC_TESTS_DIR") == "" {
+		t.Skip("CONSENSUS_SPEC_TESTS_DIR not supplied, not running spec tests")
+	}
+
+	tests := []struct {
+		name string
+		s    any
+	}{
+		{
+			name: "Attestation",
+			s:    &gloas.Attestation{},
+		},
+		{
+			name: "BeaconBlockBody",
+			s:    &gloas.BeaconBlockBody{},
+		},
+		{
+			name: "BeaconState",
+			s:    &gloas.BeaconState{},
+		},
+		{
+			name: "ExecutionPayload",
+			s:    &gloas.ExecutionPayload{},
+		},
+		{
+			name: "ExecutionPayloadBid",
+			s:    &gloas.ExecutionPayloadBid{},
+		},
+		{
+			name: "ExecutionRequests",
+			s:    &gloas.ExecutionRequests{},
+		},
+		{
+			name: "IndexedAttestation",
+			s:    &gloas.IndexedAttestation{},
+		},
+	}
+
+	baseDir := filepath.Join(os.Getenv("CONSENSUS_SPEC_TESTS_DIR"), "tests", "mainnet", "gloas", "ssz_static")
+	for _, test := range tests {
+		dir := filepath.Join(baseDir, test.name, "ssz_limit")
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.NotEmpty(t, entries)
+
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+
+			t.Run(fmt.Sprintf("%s/%s", test.name, entry.Name()), func(t *testing.T) {
+				if test.name == "BeaconBlockBody" && entry.Name() == "deposits_over_limit" {
+					// Gloas limits the deposits of a block body to 0, and dynamic-ssz reads
+					// a limit of 0 as no limit, so the list carries none.
+					t.Skip("a list limit of 0 cannot be expressed")
+				}
+
+				path := filepath.Join(dir, entry.Name())
+
+				// A case without metadata is valid.
+				meta := struct {
+					Valid bool `yaml:"valid"`
+				}{Valid: true}
+				metaYAML, err := os.ReadFile(filepath.Join(path, "meta.yaml"))
+				if !os.IsNotExist(err) {
+					require.NoError(t, err)
+					require.NoError(t, yaml.Unmarshal(metaYAML, &meta))
+				}
+
+				compressedSpecSSZ, err := os.ReadFile(filepath.Join(path, "serialized.ssz_snappy"))
+				require.NoError(t, err)
+				var specSSZ []byte
+				specSSZ, err = snappy.Decode(specSSZ, compressedSpecSSZ)
+				require.NoError(t, err)
+
+				s := clone.Clone(test.s)
+				err = s.(sszutils.FastsszUnmarshaler).UnmarshalSSZ(specSSZ)
+				if !meta.Valid {
+					require.Error(t, err)
+
+					return
+				}
+				require.NoError(t, err)
+
+				// Confirm we can return to the SSZ.
+				remarshalledSpecSSZ, err := s.(sszutils.FastsszMarshaler).MarshalSSZ()
+				require.NoError(t, err)
+				require.Equal(t, specSSZ, remarshalledSpecSSZ)
+
+				// Confirm we calculate the same root.
+				specYAMLRoot, err := os.ReadFile(filepath.Join(path, "roots.yaml"))
+				require.NoError(t, err)
+				generatedRootBytes, err := s.(sszutils.FastsszHashRoot).HashTreeRoot()
+				require.NoError(t, err)
+				generatedRoot := fmt.Sprintf("{root: '%#x'}\n", string(generatedRootBytes[:]))
+				require.YAMLEq(t, string(specYAMLRoot), generatedRoot)
+			})
+		}
+	}
+}
+
 func testYAMLFormat(input []byte) string {
 	val := make(map[string]any)
 	if err := yaml.Unmarshal(input, &val); err != nil {
