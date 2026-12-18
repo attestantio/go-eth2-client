@@ -249,6 +249,7 @@ func TestBeaconStatePTCWindowJSONShapes(t *testing.T) {
 		name      string
 		ptcWindow string
 		err       string
+		want      [][]phase0.ValidatorIndex
 	}{
 		{
 			name:      "Spec",
@@ -260,11 +261,44 @@ func TestBeaconStatePTCWindowJSONShapes(t *testing.T) {
 			ptcWindow: `[{"validator_indices":["57","58"]},{"validator_indices":["59","60"]}]`,
 		},
 		{
-			// Neither shape: the spec shape's error is the one reported, so accepting
-			// a second shape does not cost the familiar diagnostic.
+			name:      "BareNumbers",
+			ptcWindow: `[[57,58],[59,18446744073709551615]]`,
+			want:      [][]phase0.ValidatorIndex{{57, 58}, {59, 18446744073709551615}},
+		},
+		{
+			name:      "PrysmObjectWrapperMixedIndices",
+			ptcWindow: `[{"validator_indices":[57,"58"]},{"validator_indices":["59",60]}]`,
+		},
+		{
+			name:      "Negative",
+			ptcWindow: `[[-1]]`,
+			err:       `ptc_window[0][0]: strconv.ParseUint: parsing "-1": invalid syntax`,
+		},
+		{
+			name:      "Fraction",
+			ptcWindow: `[[1.5]]`,
+			err:       `ptc_window[0][0]: strconv.ParseUint: parsing "1.5": invalid syntax`,
+		},
+		{
+			name:      "Exponent",
+			ptcWindow: `[[1e2]]`,
+			err:       `ptc_window[0][0]: strconv.ParseUint: parsing "1e2": invalid syntax`,
+		},
+		{
+			name:      "Overflow",
+			ptcWindow: `[[18446744073709551616]]`,
+			err:       `ptc_window[0][0]: strconv.ParseUint: parsing "18446744073709551616": value out of range`,
+		},
+		{
+			name:      "Null",
+			ptcWindow: `[[null]]`,
+			err:       `ptc_window[0][0]: strconv.ParseUint: parsing "null": invalid syntax`,
+		},
+		{
+			// Report the spec shape's error when neither shape decodes.
 			name:      "NeitherShape",
 			ptcWindow: `{"validator_indices":["57"]}`,
-			err:       "ptc_window: json: cannot unmarshal object into Go value of type [][]string",
+			err:       "ptc_window: json: cannot unmarshal object into Go value of type [][]json.RawMessage",
 		},
 		{
 			// The wrapper is a shape, not an escape from validation.
@@ -292,7 +326,11 @@ func TestBeaconStatePTCWindowJSONShapes(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, [][]phase0.ValidatorIndex{{57, 58}, {59, 60}}, decoded.PTCWindow)
+			want := test.want
+			if want == nil {
+				want = [][]phase0.ValidatorIndex{{57, 58}, {59, 60}}
+			}
+			require.Equal(t, want, decoded.PTCWindow)
 		})
 	}
 }
