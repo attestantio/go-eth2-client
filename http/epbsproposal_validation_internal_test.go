@@ -79,7 +79,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].URL = []byte{0xff}
 				return config
 			}(),
-			err: "builder 0 has invalid URL",
+			err: "builder 0 URL is not valid UTF-8",
 		},
 		{
 			name: "MissingAuthorization",
@@ -88,7 +88,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].Auth = nil
 				return config
 			}(),
-			err: "builder 0 has invalid authorization",
+			err: "builder 0 has no authorization",
 		},
 		{
 			name: "EmptyAuthorizationData",
@@ -97,7 +97,7 @@ func TestValidateBuilderConfig(t *testing.T) {
 				config.Builders[0].Auth.Message.Data = []byte{}
 				return config
 			}(),
-			err: "builder 0 has invalid authorization",
+			err: "builder 0 authorization data length 0 is invalid",
 		},
 		{
 			// The authorization slot sits inside the signed message and is
@@ -118,6 +118,48 @@ func TestValidateBuilderConfig(t *testing.T) {
 			name:   "TooManyPubkeys",
 			config: tooManyPubkeys,
 			err:    "builder 0 has too many public keys",
+		},
+		{
+			// beacon-APIs lets entries share a url with different auth data,
+			// but no two may share both.
+			name: "SharedURLWithDifferentAuthorizationData",
+			config: func() *gloas.BuilderConfig {
+				config := validBuilderConfigForValidation()
+				second := *config.Builders[0]
+				second.Auth = &gloas.SignedBuilderRequestAuth{
+					Message: &gloas.BuilderRequestAuth{Data: []byte{0x03}, Slot: requestSlot},
+				}
+				config.Builders = append(config.Builders, &second)
+
+				return config
+			}(),
+		},
+		{
+			// Vouch's default auth data is the builder's hostname, so entries
+			// for two paths on one host carry the same data.
+			name: "SameAuthorizationDataWithDifferentURL",
+			config: func() *gloas.BuilderConfig {
+				config := validBuilderConfigForValidation()
+				second := *config.Builders[0]
+				second.URL = []byte("https://builder.example/v2")
+				config.Builders = append(config.Builders, &second)
+
+				return config
+			}(),
+		},
+		{
+			name: "SharedURLAndAuthorizationData",
+			config: func() *gloas.BuilderConfig {
+				config := validBuilderConfigForValidation()
+				second := *config.Builders[0]
+				second.Auth = &gloas.SignedBuilderRequestAuth{
+					Message: &gloas.BuilderRequestAuth{Data: []byte{0x01}, Slot: requestSlot},
+				}
+				config.Builders = append(config.Builders, &second)
+
+				return config
+			}(),
+			err: "builder 1 has the same URL and authorization data as builder 0",
 		},
 	}
 

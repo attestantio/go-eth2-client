@@ -26,6 +26,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec"
 	"github.com/attestantio/go-eth2-client/spec/deneb"
 	"github.com/attestantio/go-eth2-client/spec/electra"
+	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 )
 
@@ -877,6 +878,34 @@ func (s *Sleepy) SubmitExecutionPayloadBid(ctx context.Context, opts *api.Submit
 	}
 
 	return next.SubmitExecutionPayloadBid(ctx, opts)
+}
+
+// Builders provides the builders, with their status, for the given options.
+func (s *Sleepy) Builders(ctx context.Context,
+	opts *api.BuildersOpts,
+) (
+	*api.Response[map[gloas.BuilderIndex]*apiv1.Builder],
+	error,
+) {
+	s.sleep(ctx)
+
+	next, isNext := s.next.(consensusclient.BuildersProvider)
+	if !isNext {
+		return nil, errors.New("next does not support this call")
+	}
+
+	return next.Builders(ctx, opts)
+}
+
+// SubmitBuilderPreferences submits builder preferences.
+func (s *Sleepy) SubmitBuilderPreferences(ctx context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
+	s.sleep(ctx)
+	next, ok := s.next.(consensusclient.BuilderPreferencesSubmitter)
+	if !ok {
+		return errors.New("next does not support this call")
+	}
+
+	return next.SubmitBuilderPreferences(ctx, opts)
 }
 
 // SubmitProposerPreferences submits signed proposer preferences.

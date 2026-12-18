@@ -24,6 +24,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/capella"
 	"github.com/attestantio/go-eth2-client/spec/deneb"
 	"github.com/attestantio/go-eth2-client/spec/electra"
+	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 )
 
@@ -243,6 +244,17 @@ type BlockRewardsProvider interface {
 		opts *api.BlockRewardsOpts,
 	) (
 		*api.Response[*apiv1.BlockRewards],
+		error,
+	)
+}
+
+// BuildersProvider is the interface for providing builder information.
+type BuildersProvider interface {
+	// Builders provides the builders, with their status, for the given options.
+	Builders(ctx context.Context,
+		opts *api.BuildersOpts,
+	) (
+		*api.Response[map[gloas.BuilderIndex]*apiv1.Builder],
 		error,
 	)
 }
@@ -803,6 +815,11 @@ type PayloadAttestationPoolProvider interface {
 // PayloadAttestationMessagesSubmitter is the interface for submitting payload attestation messages.
 type PayloadAttestationMessagesSubmitter interface {
 	SubmitPayloadAttestationMessages(ctx context.Context, opts *api.SubmitPayloadAttestationMessagesOpts) error
+}
+
+// BuilderPreferencesSubmitter is the interface for submitting builder preferences.
+type BuilderPreferencesSubmitter interface {
+	SubmitBuilderPreferences(ctx context.Context, opts *api.SubmitBuilderPreferencesOpts) error
 }
 
 // ProposerPreferencesSubmitter is the interface for submitting proposer preferences.

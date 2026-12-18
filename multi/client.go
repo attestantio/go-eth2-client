@@ -147,6 +147,13 @@ type callFunc func(ctx context.Context, client consensusclient.Service) (any, er
 // result in a provider failover.
 type errHandlerFunc func(ctx context.Context, client consensusclient.Service, err error) (bool, error)
 
+// failOverUnlessInvalidOptions allows a failover for every error doCall passes
+// it except ErrNoOptions and ErrInvalidOptions.  Invalid input is invalid for
+// every client, so it neither fails over nor deactivates a healthy client.
+func failOverUnlessInvalidOptions(_ context.Context, _ consensusclient.Service, err error) (bool, error) {
+	return !errors.Is(err, consensusclient.ErrInvalidOptions) && !errors.Is(err, consensusclient.ErrNoOptions), err
+}
+
 // doCall carries out a call on the active clients in turn until one succeeds.
 func (s *Service) doCall(ctx context.Context, call callFunc, errHandler errHandlerFunc) (any, error) {
 	log := s.log.With().Logger()

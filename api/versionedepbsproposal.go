@@ -203,19 +203,43 @@ func (v *VersionedEPBSProposal) Blobs() ([]deneb.Blob, error) {
 	return contents.Blobs, nil
 }
 
-// Value returns the total value of the proposal, or nil when its execution
-// value was not supplied by the beacon node.
+// Value returns the total value of the proposal: the consensus value the node
+// reported plus the execution value.  As returned by the http client, the
+// execution value has been checked against the signed execution payload bid,
+// except for a self-build, whose bid commits to no value.  A self-build's
+// execution value, like every consensus value, is the node's own figure that
+// nothing in the block bounds, so a node can overstate it.  A component the node
+// did not supply, or that could not be checked against the bid and so was
+// withheld, counts as zero, so this never returns nil and proposals can be
+// compared without a nil check.  Read ConsensusValue and ExecutionValue directly
+// to tell "no header value" from "zero"; both come only from response headers.
 func (v *VersionedEPBSProposal) Value() *big.Int {
-	if v.ExecutionValue == nil {
-		return nil
-	}
-
 	value := big.NewInt(0)
 	if v.ConsensusValue != nil {
 		value.Add(value, v.ConsensusValue)
 	}
+	if v.ExecutionValue != nil {
+		value.Add(value, v.ExecutionValue)
+	}
 
-	return value.Add(value, v.ExecutionValue)
+	return value
+}
+
+// ExecutionPayloadBid returns the execution payload bid the proposal commits to.
+func (v *VersionedEPBSProposal) ExecutionPayloadBid() (*gloas.ExecutionPayloadBid, error) {
+	block, err := v.block()
+	if err != nil {
+		return nil, err
+	}
+
+	if block.Body == nil {
+		return nil, errors.New("no gloas beacon block body")
+	}
+	if block.Body.SignedExecutionPayloadBid == nil || block.Body.SignedExecutionPayloadBid.Message == nil {
+		return nil, errors.New("no gloas execution payload bid")
+	}
+
+	return block.Body.SignedExecutionPayloadBid.Message, nil
 }
 
 // IsEmpty returns true if no proposal is populated.

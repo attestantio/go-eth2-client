@@ -249,7 +249,7 @@ test('workflow policy cancels superseded PR runs without cancelling master or ma
 
 test('vector Go setup matches the ordinary workflow major and selects the module toolchain', () => {
   const ordinary = readFileSync(join(__dirname, '../workflows/test.yml'), 'utf8');
-  const major = /actions\/setup-go@v(\d+)/.exec(ordinary)[1];
+  const major = /actions\/setup-go@[a-f0-9]{40} # v(\d+)/.exec(ordinary)[1];
   assert.ok(ordinary.indexOf('actions/checkout@') < ordinary.indexOf('actions/setup-go@'),
     'checkout must provide go.mod before setup-go reads it');
   assert.ok(ordinary.includes('go-version-file: go.mod'));
