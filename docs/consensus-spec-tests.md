@@ -1,132 +1,64 @@
 # Consensus-spec vector checks
 
-The supported release is declared per fork in
-[`.github/consensus-spec-versions.json`](../.github/consensus-spec-versions.json).
-Only Gloas declares support for v1.7.0-beta.4. This declaration covers mainnet
-static-vector YAML/SSZ encodings and hash-tree roots, not consensus state
-transitions, gossip validation, live HTTP compatibility, older forks or the minimal preset.
+The read-only `consensus-spec-vectors` workflow checks Gloas mainnet static
+vectors from the highest semantic version among published
+[consensus-specs releases and prereleases](https://github.com/ethereum/consensus-specs/releases).
+It ignores drafts and does not fall back to an older version if the selected
+release does not have usable vectors. It runs when a PR opens, reopens, or gets
+new commits, and on manual dispatch.
+It does not run on pushes to `master`, on a schedule, or write issues. GitHub
+can dispatch it manually once the workflow is on the default branch. New PR
+runs cancel superseded ones; manual runs are independent.
 
-## Coverage policy
+The check is not required for merge. Existing codec failures or coverage gaps
+can leave it red even when a PR adds no regression. A new upstream release does
+not refresh an untouched PR; rerun the check if its logged release is stale.
 
-A pass requires every nonexcluded archive case to execute exactly once and pass,
-with successful root-test and package results and no skips. The runner reconciles
-native `go test -json` terminal events with the extracted case inventory. Go command
-diagnostics remain on stderr and do not enter the JSON classifier.
-A genuine failed covered case reports `fail`, even if other cases did not execute.
-Setup failures, malformed evidence and otherwise incomplete execution report `not-run`.
-Missing or empty required type directories also fail the Go test itself in every
-fork harness. Fulu reads its own vector tree, not Electra's; these test repairs do
-not declare support for older forks. Obsolete older-fork table entries with no
-beta.4 archive cases were removed, rather than treating them as missing required
-vectors. Explicit empty case directories enter the
-archive inventory and fail the required-file check, rather than disappearing.
-Structural type and suite directories must contain case descendants.
+PR runs test GitHub's merge preview, not the PR head alone. Manual runs test
+the selected ref. The vector log identifies the tested commit, the release tag
+once resolved, and the SHA-256 of `mainnet.tar.gz` after verification.
 
-The approved Gloas exclusions are explicit in
-[the runner](../.github/scripts/consensus_vectors.py), never inferred from executed tests:
+## Coverage
 
-```text
-DataColumnSidecar, DataColumnsByRootIdentifier, Eth1Block,
-LightClientBootstrap, LightClientFinalityUpdate, LightClientHeader,
-LightClientOptimisticUpdate, LightClientUpdate, MatrixEntry,
-NewPayloadRequest, PartialDataColumnGroupID, PartialDataColumnPartsMetadata,
-PartialDataColumnSidecar, PowBlock, SigningData
-```
+- `ssz_random` checks YAML and SSZ round-trips and hash-tree roots. YAML numbers
+  are normalized for comparison; this is not strict YAML scalar conformance.
+- `ssz_limit` checks the SSZ codecs for types registered in the Go harness.
+  Valid values must decode, match the root, and re-encode to the same bytes.
+  Invalid values must be rejected by the decoder. Types not reached by the
+  harness remain in the required inventory and are reported as unexecuted.
 
-These types were already untested. Their exclusion is not a claim that their
-production types are absent. The beta.4 archive contains 365 Gloas cases across
-73 types: 75 cases across these 15 types are excluded, leaving 290 required cases
-across 58 types. The log records declared exclusion names and included/excluded
-case counts. New or renamed types are required unless separately approved as
-exclusions; they cannot silently disappear from coverage.
+A pass requires every nonexcluded archive case to execute exactly once and
+pass. The runner reconciles native `go test -json` terminal events with the
+archive inventory. A failed covered case reports `fail`, even if some cases
+were not executed. Runner-level setup failures or incomplete evidence without
+a covered failure report `not-run`. Neither result is a pass. A job that stops
+before the vector step has no vector verdict or log artifact; see its step logs.
 
-The [beta.2-to-beta.4 delta](https://github.com/ethereum/consensus-specs/compare/v1.7.0-beta.2...v1.7.0-beta.4)
-changes no Gloas serialized container layout. The beta.3 proposer-preferences
-signing-domain correction uses the proposal epoch's fork version; static encoding
-and hash-tree-root checks do not validate a caller's signing-domain choice.
-
-## CI
-
-- **C1:** `consensus-spec-vectors` verifies the exact Gloas declaration on pull
-  requests, manual dispatch, and pushes to `master`. Superseded PR runs are
-  cancelled; master and manual runs are not.
-- **C2:** `consensus-spec-release` checks upstream every Friday at 10:00 UTC,
-  including alpha, beta and rc releases. It selects the highest newer version by
-  precedence, not publication date, and tests only `CONSENSUS_SPEC_FORK`, initially
-  `gloas`. That fork must have a support declaration.
-- **C3:** A newer release opens a bot-owned review issue with the tested commit,
-  result, log artifact, release notes, cumulative supported-to-candidate comparison,
-  checklist and target-specific reproduction instructions. Passing never promotes
-  support automatically.
-- **C4:** Exact bot-owned fork/release markers are checked before testing and again
-  before writing. Only unambiguous `pass` or `fail` evidence suppresses retesting,
-  whether the issue is open or closed. `not-run`, absent and ambiguous legacy
-  verdicts remain retryable. Retries update the same issue's evidence section,
-  preserving human notes, checklist progress and open/closed state. Persistent
-  coverage gaps can therefore retry weekly until fixed or superseded by a newer release.
-  Cancelled runs do not create issues.
-
-Scheduled runs and manual dispatch require these workflows on `master`, the
-repository's [default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-Manual dispatch can select another branch with `--ref`. PR checks do not require
-that default-branch placement. Vector caching and paths exclusions are deferred.
-
-Test jobs have read-only permissions; issue writing runs in a separate job.
-The test subprocess removes the known Actions credentials and writable file-command
-variables listed in the runner. Other credential names are not scrubbed. This is
-environment hygiene, not a sandbox for arbitrary code.
-
-Set or inspect the watcher variable with:
-
-```sh
-gh variable set CONSENSUS_SPEC_FORK --body gloas
-gh variable get CONSENSUS_SPEC_FORK
-```
+The Gloas type exclusions are explicit in
+[the runner](../.github/scripts/consensus_vectors.py). They do not imply an
+excluded production type is absent. New types and suites cannot silently
+increase the claimed coverage. Older-fork harness repairs do not declare any
+older-fork support. This check does not cover the minimal preset, state
+transitions, gossip, or live HTTP compatibility.
 
 ## Local verification
 
-Requires Go, Python 3.12+, GitHub CLI authenticated for public API access, and curl.
-The runner uses native `go test -json`; CI uses setup-go v7 to select the checked-out
-`go.mod` toolchain and disables automatic switching after setup. The ordinary test
-workflow uses the same action major and module toolchain source.
-Run from the target checkout:
+Requires Go, Python 3.12+, curl, and GitHub CLI authenticated for public API
+access. The `latest` lookup requires `gh api --slurp` support; check
+`gh api --help`. The runner checks the released archive digest and extracts
+only the selected fork's mainnet static fixtures. Allow about 1 GB for the
+download.
 
 ```sh
 (
-set -eu
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-GOTOOLCHAIN=auto python3 .github/scripts/consensus_vectors.py \
-  v1.7.0-beta.4 gloas "$work/vectors"
+  set -eu
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  GOTOOLCHAIN=auto python3 .github/scripts/consensus_vectors.py latest gloas "$work/vectors"
 )
 ```
 
-The runner downloads the exact release's `mainnet.tar.gz`, verifies GitHub's
-published SHA-256 digest, and extracts only the selected fork's `ssz_static`
-files. Allow approximately 1 GB for the download, plus extracted files.
-The download has a 30-second connection timeout and aborts if throughput remains
-below 1,024 bytes per second for 60 seconds. It has no fixed transfer deadline;
-the 30-minute CI job timeout bounds the overall run. Curl retries transfer errors
-up to three times within a five-minute retry window, which does not interrupt an
-active transfer. Retries restart the download. A transfer failure remains `not-run`, not a failed
-vector case. CI retains the log artifact. The local snippet removes temporary
-files on exit; redirect stdout and stderr to a file to keep evidence.
-
-The release-review issue includes reproduction for arbitrary targets. It fetches
-the recorded automation commit explicitly and copies its runner before creating
-an owned temporary detached worktree from the fetched target. This supports targets
-without CI files and preserves the caller's branch, HEAD and dirty files. Cleanup
-removes the owned worktree registration, including a lock, and temporary files on
-success or failure. If Git cannot remove that worktree, cleanup reports an error
-and retains its directory for recovery instead of leaving registration pointing
-to a deleted directory.
-
-Use a branch, tag or full commit SHA, not an abbreviated SHA. For local-only
-targets, use `TARGET_REMOTE=.` and resolve abbreviated SHAs with `git rev-parse`
-first. GitHub PR targets can use `refs/pull/<number>/head` from origin. The snippet
-prints the tested commit. The automation commit must remain available from origin;
-if GitHub no longer serves it, restore it before reproducing.
-
-After release review and any fixes, change only the verified fork's version through
-a PR. The baseline workflow verifies the Gloas declaration; adding another fork
-requires a corresponding baseline job. The watcher never updates support.
+Replace `latest` with the exact release tag from the CI log to reproduce a run
+against the same release. Use the logged checkout, including the merge preview
+for a PR run, to reproduce the same code. CI uploads the vector log when
+available; redirect output to a file if you need to keep local evidence.

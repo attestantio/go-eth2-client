@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -22,11 +23,46 @@ EXCLUDED_TYPES = {
 }
 
 
+def version_key(tag):
+    match = re.fullmatch(
+        r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+        r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?',
+        tag,
+    )
+    if match is None:
+        return None
+    major, minor, patch, prerelease = match.groups()
+    parts = prerelease.split('.') if prerelease else []
+    if any(part.isdecimal() and len(part) > 1 and part.startswith('0') for part in parts):
+        return None
+    identifiers = tuple((0, int(part)) if part.isdecimal() else (1, part) for part in parts)
+    return int(major), int(minor), int(patch), prerelease is None, identifiers
+
+
 def validate_inputs(tag, fork):
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?', tag):
+    if tag != 'latest' and version_key(tag) is None:
         raise ValueError('Invalid consensus-spec release tag')
     if not re.fullmatch(r'[a-z][a-z0-9]*', fork):
         raise ValueError('Invalid consensus fork')
+
+
+def fetch_release(tag):
+    endpoint = 'repos/ethereum/consensus-specs/releases'
+    if tag != 'latest':
+        return json.loads(subprocess.check_output(['gh', 'api', f'{endpoint}/tags/{tag}'], text=True))
+    pages = json.loads(subprocess.check_output([
+        'gh', 'api', '--paginate', '--slurp', f'{endpoint}?per_page=100',
+    ], text=True))
+    candidates = [
+        (key, release['tag_name'], release)
+        for page in pages for release in page
+        if not release['draft'] and release['published_at']
+        if (key := version_key(release['tag_name'])) is not None
+    ]
+    if not candidates:
+        raise ValueError('No published consensus-spec release has a semantic version tag')
+    # SemVer ignores build metadata. Break equal precedence by tag for reproducibility.
+    return max(candidates, key=lambda candidate: candidate[:2])[2]
 
 
 def extract_vectors(archive, fork, destination):
@@ -44,10 +80,11 @@ def extract_vectors(archive, fork, destination):
             if member.isdir() and len(parts) < 3:
                 directories.add(parts)
                 continue
-            if (len(parts) != (3 if member.isdir() else 4) or parts[1] != 'ssz_random'
+            if (len(parts) != (3 if member.isdir() else 4) or parts[1] not in {'ssz_random', 'ssz_limit'}
                     or not all(re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in (parts[0], parts[2]))):
                 raise ValueError(f'Unrecognized vector case layout: {member.name}')
-            case = f'TestConsensusSpec/{parts[0]}/{parts[2]}'
+            case = (f'TestConsensusSpec/{parts[0]}/ssz_limit/{parts[2]}' if parts[1] == 'ssz_limit'
+                    else f'TestConsensusSpec/{parts[0]}/{parts[2]}')
             ancestors.update((parts[:1], parts[:2]))
             files = cases.setdefault(case, set())
             if member.isdir():
@@ -61,8 +98,12 @@ def extract_vectors(archive, fork, destination):
         raise ValueError(f'Empty or unrecognized vector directories: {sorted(directories - ancestors)}')
     if not cases:
         raise ValueError(f'No mainnet static vectors found for {fork}')
-    required = {'value.yaml', 'roots.yaml', 'serialized.ssz_snappy'}
     for case, files in cases.items():
+        required = {'serialized.ssz_snappy'}
+        if case.count('/') == 2:
+            required.update(('value.yaml', 'roots.yaml'))
+        elif 'meta.yaml' not in files:
+            required.add('roots.yaml')
         if not required <= files:
             raise ValueError(f'Incomplete vector case {case}: missing {sorted(required - files)}')
     return set(cases)
@@ -119,10 +160,14 @@ def classify_result(returncode, log, expected_cases):
     if not isinstance(package, str) or not package:
         return 'not-run'
     cases = [(name, action) for owner, name, action in terminal
-             if owner == package and name.startswith('TestConsensusSpec/') and name.count('/') == 2]
+             if owner == package and name.startswith('TestConsensusSpec/')]
     executed = {name for name, _ in cases}
-    if expected_cases - executed:
-        print(f'Unexecuted vector cases: {sorted(expected_cases - executed)}')
+    missing = expected_cases - executed
+    status = Counter(action for name, action in cases if name in expected_cases)
+    print(f'Vector cases: {status["pass"]} passed, {status["fail"]} failed, '
+          f'{status["skip"]} skipped, {len(missing)} unexecuted')
+    if missing:
+        print(f'Unexecuted vector cases: {sorted(missing)}')
     if executed - expected_cases:
         print(f'Unexpected vector cases: {sorted(executed - expected_cases)}')
     if returncode != 0 and root == 'fail' and any(
@@ -147,11 +192,8 @@ def run_vectors(fork, destination):
 
 
 def main():
-    if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write('result=not-run\n')
     parser = argparse.ArgumentParser(description='Verify one fork against mainnet consensus-spec vectors')
-    parser.add_argument('tag')
+    parser.add_argument('tag', help='Exact release tag, or latest for the highest published semantic version')
     parser.add_argument('fork')
     parser.add_argument('destination', type=Path)
     args = parser.parse_args()
@@ -159,26 +201,24 @@ def main():
     if not Path(f'spec/{args.fork}').is_dir():
         raise ValueError(f'Target checkout has no spec/{args.fork} package')
     args.destination.mkdir(parents=True, exist_ok=False)
-    release = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/ethereum/consensus-specs/releases/tags/{args.tag}',
-    ], text=True))
+    release = fetch_release(args.tag)
+    tag = release['tag_name'] if args.tag == 'latest' else args.tag
+    print(f'Checking {tag} for {args.fork}', flush=True)
     asset = select_asset(release)
     archive = args.destination / 'mainnet.tar.gz'
     subprocess.run(['curl', '--fail', '--location', '--retry', '3', '--retry-all-errors',
                     '--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '60', '--retry-max-time', '300',
                     '--silent', '--show-error', '--output', str(archive), asset['browser_download_url']], check=True)
     verify_digest(archive, asset['digest'])
+    print(f'Verified {tag} {asset["digest"]}', flush=True)
     cases = extract_vectors(archive, args.fork, args.destination)
     archive.unlink()
-    print(f'Verified {args.tag} SHA-256; extracted {len(cases)} cases for {args.fork}', flush=True)
+    print(f'Extracted {len(cases)} cases for {args.fork}', flush=True)
     cases = covered_cases(cases, args.fork)
     process = run_vectors(args.fork, args.destination)
     print(process.stderr, end='', file=sys.stderr)
     print(process.stdout, end='')
     result = classify_result(process.returncode, process.stdout, cases)
-    if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write(f'result={result}\n')
     print(f'Vector result: {result}')
     return 0 if result == 'pass' else 1
 
@@ -188,4 +228,5 @@ if __name__ == '__main__':
         sys.exit(main())
     except Exception as error:
         print(f'Vector verification setup failed: {error}', file=sys.stderr)
+        print('Vector result: not-run')
         sys.exit(1)

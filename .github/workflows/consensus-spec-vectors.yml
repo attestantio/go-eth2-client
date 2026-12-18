@@ -2,9 +2,6 @@ name: consensus-spec-vectors
 
 on:
   pull_request:
-  push:
-    branches:
-      - master
   workflow_dispatch:
 
 permissions:
@@ -15,41 +12,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  helpers:
-    name: Consensus-spec CI helper tests
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Install zsh for reproduction checks
-        run: sudo apt-get update && sudo apt-get install --yes zsh
-      - name: Test CI helpers
-        run: |
-          node --test .github/scripts/consensus-spec-release.test.cjs
-          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
-
   gloas:
-    name: Supported Gloas consensus-spec vectors
+    name: Latest Gloas consensus-spec vectors
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Read supported Gloas version
-        id: supported
-        run: |
-          node -e 'const fs = require("node:fs"); const {supportedVersion} = require("./.github/scripts/consensus-spec-release.cjs"); fs.appendFileSync(process.env.GITHUB_OUTPUT, "version=" + supportedVersion(require("./.github/consensus-spec-versions.json"), "gloas") + "\n");'
-      - uses: ./.github/actions/consensus-vectors
-        id: vectors
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test vector runner
+        run: python3 -m unittest discover -s .github/scripts -p 'test_consensus_vectors.py'
+      - name: Test latest Gloas mainnet vectors
         env:
           GH_TOKEN: ${{ github.token }}
-        with:
-          version: ${{ steps.supported.outputs.version }}
-          fork: gloas
-      - name: Require an executed, passing vector suite
+        shell: bash
+        run: |
+          {
+            printf "Tested commit: "
+            git rev-parse HEAD
+            python3 .github/scripts/consensus_vectors.py latest gloas "$RUNNER_TEMP/consensus-vectors"
+          } 2>&1 | tee "$RUNNER_TEMP/consensus-vectors.log"
+      - name: Preserve vector log
         if: always()
-        env:
-          RESULT: ${{ steps.vectors.outputs.result || 'not-run' }}
-        run: test "$RESULT" = pass
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: consensus-spec-gloas-log
+          path: ${{ runner.temp }}/consensus-vectors.log
+          if-no-files-found: ignore

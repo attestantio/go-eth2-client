@@ -15,10 +15,12 @@ package gloas_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/attestantio/go-eth2-client/spec/altair"
@@ -285,8 +287,10 @@ func TestConsensusSpec(t *testing.T) {
 	for _, test := range tests {
 		dir := filepath.Join(baseDir, test.name, "ssz_random")
 		cases := 0
-		require.NoError(t, filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			require.NoError(t, err)
+		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
 			if path == dir {
 				// Only interested in subdirectories.
 				return nil
@@ -343,9 +347,109 @@ func TestConsensusSpec(t *testing.T) {
 			}
 
 			return nil
-		}))
-		require.Positive(t, cases, "No vector cases for %s", test.name)
+		})
+		if err != nil {
+			t.Error(err)
+		} else if cases == 0 {
+			t.Errorf("No vector cases for %s", test.name)
+		}
+		testConsensusSpecLimits(t, baseDir, test.name, test.s)
 	}
+}
+
+func testConsensusSpecLimits(t *testing.T, baseDir string, name string, target any) {
+	t.Helper()
+
+	dir := filepath.Join(baseDir, name, "ssz_limit")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	if len(entries) == 0 {
+		t.Errorf("No vector cases in %s", dir)
+		return
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if !entry.IsDir() {
+			t.Errorf("Not a vector case directory: %s", path)
+			continue
+		}
+
+		// Report setup errors outside the codec subtest and keep checking later fixtures.
+		serialized, expectedRoot, err := readConsensusSpecLimitFixture(path)
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+
+		t.Run(name+"/ssz_limit/"+entry.Name(), func(t *testing.T) {
+			value := clone.Clone(target)
+			err := value.(sszutils.FastsszUnmarshaler).UnmarshalSSZ(serialized)
+			if expectedRoot == nil {
+				require.Error(t, err, "decoder accepted an over-limit SSZ value")
+				return
+			}
+			require.NoError(t, err)
+			reencoded, err := value.(sszutils.FastsszMarshaler).MarshalSSZ()
+			require.NoError(t, err)
+			require.Equal(t, serialized, reencoded)
+			root, err := value.(sszutils.FastsszHashRoot).HashTreeRoot()
+			require.NoError(t, err)
+			require.Equal(t, expectedRoot, root[:])
+		})
+	}
+}
+
+// readConsensusSpecLimitFixture returns a nil root for a vector the decoder should reject.
+func readConsensusSpecLimitFixture(path string) ([]byte, []byte, error) {
+	var meta struct {
+		Valid *bool `yaml:"valid"`
+	}
+	metaYAML, err := os.ReadFile(filepath.Join(path, "meta.yaml"))
+	if err == nil {
+		if err := specyaml.Unmarshal(metaYAML, &meta); err != nil {
+			return nil, nil, fmt.Errorf("meta.yaml: %w", err)
+		}
+		if meta.Valid == nil {
+			return nil, nil, fmt.Errorf("meta.yaml: missing valid field")
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, nil, err
+	}
+
+	compressed, err := os.ReadFile(filepath.Join(path, "serialized.ssz_snappy"))
+	if err != nil {
+		return nil, nil, err
+	}
+	serialized, err := snappy.Decode(nil, compressed)
+	if err != nil {
+		return nil, nil, fmt.Errorf("serialized.ssz_snappy: %w", err)
+	}
+	if meta.Valid != nil && !*meta.Valid {
+		return serialized, nil, nil
+	}
+
+	rootsYAML, err := os.ReadFile(filepath.Join(path, "roots.yaml"))
+	if err != nil {
+		return nil, nil, err
+	}
+	var roots struct {
+		Root string `yaml:"root"`
+	}
+	if err := specyaml.Unmarshal(rootsYAML, &roots); err != nil {
+		return nil, nil, fmt.Errorf("roots.yaml: %w", err)
+	}
+	hexRoot, prefixed := strings.CutPrefix(roots.Root, "0x")
+	root, err := hex.DecodeString(hexRoot)
+	if !prefixed || err != nil || len(root) != len(phase0.Root{}) {
+		return nil, nil, fmt.Errorf("roots.yaml: expected a 32-byte 0x-prefixed root")
+	}
+	return serialized, root, nil
 }
 
 func TestConsensusSpecRequiresVectorDirectories(t *testing.T) {
@@ -369,8 +473,72 @@ func TestConsensusSpecRequiresVectorDirectories(t *testing.T) {
 			output, err := command.CombinedOutput()
 			require.Error(t, err, string(output))
 			require.Contains(t, string(output), test.err)
+			require.Contains(t, string(output), "Attestation/ssz_random")
 		})
 	}
+}
+
+func TestConsensusSpecLimitFixtures(t *testing.T) {
+	const fixtureEnv = "CONSENSUS_SPEC_LIMIT_TEST_DIR"
+	if baseDir := os.Getenv(fixtureEnv); baseDir != "" {
+		testConsensusSpecLimits(t, baseDir, "Checkpoint", &phase0.Checkpoint{})
+		return
+	}
+
+	// A zero Checkpoint has 40 serialized bytes and the SHA-256 root of two zero chunks.
+	const root = "0x" + "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"
+	const wrongRoot = "0x" + "0000000000000000000000000000000000000000000000000000000000000000"
+	fixtures := []struct {
+		name  string
+		meta  string
+		roots string
+		size  int
+		want  string
+	}{
+		{name: "01_single_quote", roots: "root: '" + root + "'\n", size: 40, want: "PASS"},
+		{name: "02_missing_root", meta: "valid: true\n", size: 40},
+		{name: "03_double_quote", meta: "valid: true\n", roots: "root: \"" + root + "\"\n", size: 40, want: "PASS"},
+		{name: "04_wrong_root", roots: "root: '" + wrongRoot + "'\n", size: 40, want: "FAIL"},
+		{name: "05_rejected_invalid", meta: "valid: false\n", size: 41, want: "PASS"},
+		{name: "06_accepted_invalid", meta: "valid: false\n", size: 40, want: "FAIL"},
+		{name: "07_short_root", roots: "root: '" + root[:len(root)-2] + "'\n", size: 40},
+	}
+	directory := t.TempDir()
+	baseDir := filepath.Join(directory, "tests", "mainnet", "gloas", "ssz_static")
+	for _, fixture := range fixtures {
+		path := filepath.Join(baseDir, "Checkpoint", "ssz_limit", fixture.name)
+		require.NoError(t, os.MkdirAll(path, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "serialized.ssz_snappy"), snappy.Encode(nil, make([]byte, fixture.size)), 0o600))
+		if fixture.meta != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(path, "meta.yaml"), []byte(fixture.meta), 0o600))
+		}
+		if fixture.roots != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(path, "roots.yaml"), []byte(fixture.roots), 0o600))
+		}
+	}
+	t.Setenv("CONSENSUS_SPEC_TESTS_DIR", directory)
+	command := exec.Command(os.Args[0], "-test.run=^TestConsensusSpec$", "-test.v")
+	output, err := command.CombinedOutput()
+	require.Error(t, err, string(output))
+	require.Contains(t, string(output), "02_missing_root/roots.yaml")
+	require.Contains(t, string(output), "decoder accepted an over-limit SSZ value")
+	for _, fixture := range fixtures {
+		name := "TestConsensusSpec/Checkpoint/ssz_limit/" + fixture.name
+		if fixture.want == "" {
+			require.NotContains(t, string(output), "=== RUN   "+name)
+		} else {
+			require.Contains(t, string(output), "--- "+fixture.want+": "+name)
+		}
+	}
+
+	// Run only a passing codec case, so the setup errors alone must make the process fail.
+	t.Setenv(fixtureEnv, baseDir)
+	command = exec.Command(os.Args[0], "-test.run=^TestConsensusSpecLimitFixtures$/^Checkpoint$/^ssz_limit$/^03_double_quote$", "-test.v")
+	output, err = command.CombinedOutput()
+	require.Error(t, err, string(output))
+	require.Contains(t, string(output), "02_missing_root/roots.yaml")
+	require.Contains(t, string(output), "07_short_root: roots.yaml: expected a 32-byte 0x-prefixed root")
+	require.Contains(t, string(output), "--- PASS: TestConsensusSpecLimitFixtures/Checkpoint/ssz_limit/03_double_quote")
 }
 
 func testYAMLFormat(input []byte) string {
