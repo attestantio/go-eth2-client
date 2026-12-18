@@ -25,6 +25,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/capella"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/attestantio/go-eth2-client/testclients"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +34,9 @@ func TestSubmitBeaconBlock(t *testing.T) {
 	defer cancel()
 
 	service := testService(ctx, t).(client.Service)
+	if testclients.OnGloas(ctx, service) {
+		t.Skip("v3 block production requires a pre-Gloas node")
+	}
 
 	// Need to fetch current slot for proposal.
 	genesisResponse, err := service.(client.GenesisProvider).Genesis(ctx, &api.GenesisOpts{})

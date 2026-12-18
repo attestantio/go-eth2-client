@@ -22,6 +22,7 @@ import (
 	client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/attestantio/go-eth2-client/testclients"
 	"github.com/stretchr/testify/require"
 )
 
@@ -96,6 +97,9 @@ func TestProposal(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			if test.err == "" && test.errCode == 0 && testclients.OnGloas(ctx, service) {
+				t.Skip("v3 block production requires a pre-Gloas node")
+			}
 			response, err := service.(client.ProposalProvider).Proposal(ctx, test.opts)
 			switch {
 			case test.err != "":

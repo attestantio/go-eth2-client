@@ -42,6 +42,9 @@ func TestBlobsSidecars(t *testing.T) {
 	if headBlock.Data.Version < spec.DataVersionDeneb {
 		t.Skip("Client does not support Deneb")
 	}
+	if headBlock.Data.Version >= spec.DataVersionGloas {
+		t.Skip("legacy blob sidecar test requires a pre-Gloas head")
+	}
 
 	blobKZGCommitments, err := headBlock.Data.BlobKZGCommitments()
 	require.NoError(t, err)
