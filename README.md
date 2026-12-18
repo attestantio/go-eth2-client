@@ -37,6 +37,8 @@ go get github.com/attestantio/go-eth2-client
   - [Prysm](https://github.com/prysmaticlabs/prysm) minimum version ?
   - [Teku](https://github.com/consensys/teku) minimum version 21.9.2
 
+CI checks Gloas mainnet static vectors from the highest published consensus-specs version, including prereleases. See [the vector checks](docs/consensus-spec-tests.md).
+
 ## Usage
 
 Please read the [Go documentation for this library](https://godoc.org/github.com/attestantio/go-eth2-client) for interface information.

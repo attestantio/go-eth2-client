@@ -1,4 +1,5 @@
 dev:
+ - check Gloas mainnet static vectors from the highest published consensus-specs version, including prereleases, in CI
  - breaking: add JSON and YAML codecs for altair.SyncAggregatorSelectionData. Data written with the previous default field names no longer decodes. SSZ is unchanged.
 
 0.30.4:
