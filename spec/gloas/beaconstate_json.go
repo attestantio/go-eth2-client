@@ -444,31 +444,34 @@ func (b *BeaconState) UnmarshalJSON(input []byte) error {
 		}
 	}
 
-	ptcWindowStr := make([][]string, 0)
-	if err := json.Unmarshal(raw["ptc_window"], &ptcWindowStr); err != nil {
-		// Prysm wraps each inner vector in an object carrying validator_indices,
-		// because proto3 cannot express a nested repeated field without an
-		// intermediate message.  The spec shape is tried first and is the only one
-		// marshalled, so the deviation is absorbed where it arrives rather than
-		// propagated; on failure of both the spec shape's error is the one reported.
-		wrapped := make([]struct {
-			ValidatorIndices []string `json:"validator_indices"`
-		}, 0)
+	var ptcWindow [][]json.RawMessage
+	if err := json.Unmarshal(raw["ptc_window"], &ptcWindow); err != nil {
+		// Some Prysm nodes wrap each committee in a validator_indices object.
+		var wrapped []struct {
+			ValidatorIndices []json.RawMessage `json:"validator_indices"`
+		}
 		if wrappedErr := json.Unmarshal(raw["ptc_window"], &wrapped); wrappedErr != nil {
 			return errors.Wrap(err, "ptc_window")
 		}
-		ptcWindowStr = make([][]string, len(wrapped))
+		ptcWindow = make([][]json.RawMessage, len(wrapped))
 		for i := range wrapped {
-			ptcWindowStr[i] = wrapped[i].ValidatorIndices
+			ptcWindow[i] = wrapped[i].ValidatorIndices
 		}
 	}
-	b.PTCWindow = make([][]phase0.ValidatorIndex, len(ptcWindowStr))
-	for i := range ptcWindowStr {
-		b.PTCWindow[i] = make([]phase0.ValidatorIndex, len(ptcWindowStr[i]))
-		for j := range ptcWindowStr[i] {
-			idx, parseErr := strconv.ParseUint(ptcWindowStr[i][j], 10, 64)
+	b.PTCWindow = make([][]phase0.ValidatorIndex, len(ptcWindow))
+	for i, committee := range ptcWindow {
+		b.PTCWindow[i] = make([]phase0.ValidatorIndex, len(committee))
+		for j, index := range committee {
+			// Some nodes send bare numbers. Parse the token without a float conversion.
+			text := string(index)
+			if bytes.HasPrefix(index, []byte{'"'}) {
+				if err := json.Unmarshal(index, &text); err != nil {
+					return errors.Wrapf(err, "ptc_window[%d][%d]", i, j)
+				}
+			}
+			idx, parseErr := strconv.ParseUint(text, 10, 64)
 			if parseErr != nil {
-				return errors.Wrap(parseErr, fmt.Sprintf("ptc_window[%d][%d]", i, j))
+				return errors.Wrapf(parseErr, "ptc_window[%d][%d]", i, j)
 			}
 			b.PTCWindow[i][j] = phase0.ValidatorIndex(idx)
 		}

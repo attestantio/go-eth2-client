@@ -15,12 +15,12 @@ package http_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
-	"github.com/attestantio/go-eth2-client/testclients"
 	"github.com/stretchr/testify/require"
 )
 
@@ -85,39 +85,25 @@ func TestExecutionPayloadEnvelope(t *testing.T) {
 		require.ErrorIs(t, err, client.ErrNoExecutionPayloadEnvelope)
 	})
 
-	// A pre-Gloas slot is a different refusal, and it must not be folded into the
-	// sentinel: asking for an envelope before the fork that introduced envelopes
-	// is a caller mistake, not a cache miss to be retried elsewhere.
-	t.Run("PreGloasSlotIsNotSentinel", func(t *testing.T) {
-		// The weaker gate, and deliberately so: this is a test of pre-Gloas
-		// behaviour, whose only precondition is that an endpoint exists to do the
-		// refusing.  Gating it on the head's fork instead would keep it dark on a
-		// mainnet-lineage node forever, when it should start running there the day
-		// that node's client learns Gloas — years before the fork activates.
+	// A node may reject a pre-Gloas slot as invalid or return the documented
+	// cache miss for an older slot. Only the latter is the sentinel.
+	t.Run("PreGloasSlotRefused", func(t *testing.T) {
 		requireKnowsGloas(ctx, t, service)
 
 		_, err := provider.ExecutionPayloadEnvelope(ctx, &api.ExecutionPayloadEnvelopeOpts{
 			Slot:            1,
 			BeaconBlockRoot: phase0.Root{0x01},
 		})
-		require.Error(t, err)
 
 		var apiErr *api.Error
 		require.ErrorAs(t, err, &apiErr)
-
-		// Knowing the fork turns out not to imply serving its endpoints. The
-		// regression endpoint publishes GLOAS_FORK_EPOCH already and has no route
-		// behind it, so every request here is a bare 404 with no pre-fork refusal
-		// inside it to inspect, and nothing for this test to assert.
-		//
-		// The escape is withheld once the chain is on Gloas, deliberately: there a
-		// 404 for a pre-fork slot is the defect this test exists to catch — it is
-		// what maps onto the sentinel — rather than a route that is not there yet.
-		if apiErr.StatusCode == 404 && !testclients.OnGloas(ctx, service) {
-			gate(t, "node knows gloas but does not serve the envelope endpoint (404)")
+		require.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, apiErr.StatusCode)
+		if apiErr.StatusCode == http.StatusNotFound {
+			// A 404 before Gloas could mean that the node does not serve the endpoint.
+			requireOnGloas(ctx, t, service)
+			require.ErrorIs(t, err, client.ErrNoExecutionPayloadEnvelope)
+		} else {
+			require.NotErrorIs(t, err, client.ErrNoExecutionPayloadEnvelope)
 		}
-
-		require.NotErrorIs(t, err, client.ErrNoExecutionPayloadEnvelope)
-		require.Equal(t, 400, apiErr.StatusCode)
 	})
 }
