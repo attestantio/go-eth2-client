@@ -23,6 +23,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/attestantio/go-eth2-client/api"
@@ -276,22 +277,67 @@ func readResponseBody(resp *http.Response, limits responseLimit) ([]byte, error)
 			limit = max(limits.ssz, limits.json)
 		}
 	}
-	if limit <= 0 {
-		return io.ReadAll(resp.Body)
-	}
-	if resp.ContentLength > int64(limit) {
+	if limit > 0 && resp.ContentLength > int64(limit) {
 		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	return readBody(resp.Body, resp.ContentLength, limit)
+}
+
+// maxPreallocation caps the buffer readBody allocates from a declared length
+// before any of the body has arrived.  The node controls Content-Length, so
+// an unbounded read must not allocate an arbitrary amount on its word alone.
+// A longer body is still read, growing the buffer as it arrives.
+const maxPreallocation = 1 << 30
+
+// readBody reads r to EOF.  A positive limit fails the read once the body
+// exceeds that many bytes.
+//
+// size is the declared length, or -1 if unknown.  When it is known, within
+// limit and at most maxPreallocation, the body is read into one buffer of
+// that size.  io.ReadAll instead grows its buffer as data arrives, which for
+// a large body such as a beacon state allocates two to three times the body
+// and briefly holds two copies.  A body longer than declared is still read
+// in full, and a shorter one fails as io.ReadAll would on net/http.
+func readBody(r io.Reader, size int64, limit int) ([]byte, error) {
+	if limit > 0 {
+		r = io.LimitReader(r, int64(limit)+1)
+	}
+
+	var data []byte
+	var err error
+	if size > 0 && size <= maxPreallocation && (limit <= 0 || size <= int64(limit)) {
+		data, err = readDeclaredLength(r, size)
+	} else {
+		data, err = io.ReadAll(r)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > limit {
+	if limit > 0 && len(data) > limit {
 		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
 	}
 
 	return data, nil
+}
+
+// readDeclaredLength reads r to EOF into a buffer of size bytes, the length
+// the response declared.
+func readDeclaredLength(r io.Reader, size int64) ([]byte, error) {
+	buf := make([]byte, size)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return nil, err
+	}
+	// net/http stops at the declared length, but other readers may not.
+	rest, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(rest) > 0 {
+		return slices.Concat(buf, rest), nil
+	}
+
+	return buf, nil
 }
 
 // get sends an HTTP get request and returns the response.

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -564,4 +565,62 @@ func TestEPBSFetchResponseLimits(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestReadBody checks readBody with and without a declared length.
+func TestReadBody(t *testing.T) {
+	tests := []struct {
+		name  string
+		body  string
+		size  int64
+		limit int
+		want  string
+		err   string
+	}{
+		{name: "UnknownLength", body: "12345", size: -1, want: "12345"},
+		{name: "DeclaredLength", body: "12345", size: 5, want: "12345"},
+		{name: "Empty", body: "", size: 0, want: ""},
+		{name: "LongerThanDeclared", body: "1234567", size: 5, want: "1234567"},
+		{name: "ShorterThanDeclared", body: "123", size: 5, err: io.ErrUnexpectedEOF.Error()},
+		{name: "DeclaredLengthAtLimit", body: "1234", size: 4, limit: 4, want: "1234"},
+		{name: "LongerThanDeclaredExceedsLimit", body: "12345", size: 4, limit: 4, err: "response body exceeds 4 bytes"},
+		{name: "UnknownLengthExceedsLimit", body: "12345", size: -1, limit: 4, err: "response body exceeds 4 bytes"},
+		{name: "DeclaredLengthAboveLimit", body: "12345", size: 5, limit: 4, err: "response body exceeds 4 bytes"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			data, err := readBody(strings.NewReader(test.body), test.size, test.limit)
+			if test.err != "" {
+				require.EqualError(t, err, test.err)
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.want, string(data))
+		})
+	}
+}
+
+// TestReadBodyAllocatesDeclaredLengthOnce checks that a body with a declared
+// length is read without growing a buffer: io.ReadAll allocates two to three
+// times a large body.
+func TestReadBodyAllocatesDeclaredLengthOnce(t *testing.T) {
+	const size = 8 << 20
+	body := strings.Repeat("x", size)
+
+	allocated := func(declared int64) uint64 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		data, err := readBody(io.NopCloser(strings.NewReader(body)), declared, 0)
+		runtime.ReadMemStats(&after)
+		require.NoError(t, err)
+		require.Len(t, data, size)
+
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	require.Less(t, allocated(size), uint64(size+size/8), "declared length")
+	require.Greater(t, allocated(-1), uint64(size+size/2), "unknown length, read by io.ReadAll")
 }
