@@ -1,4 +1,5 @@
 dev:
+ - read a response body with a declared Content-Length into one buffer of that size, rather than growing one; a beacon state allocated two to three times its size
  - breaking: add JSON and YAML codecs for altair.SyncAggregatorSelectionData. Data written with the previous default field names no longer decodes. SSZ is unchanged.
 
 0.30.4:
