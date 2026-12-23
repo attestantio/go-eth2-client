@@ -1,5 +1,6 @@
 dev:
  - breaking: add JSON and YAML codecs for altair.SyncAggregatorSelectionData. Data written with the previous default field names no longer decodes. SSZ is unchanged.
+ - fix a data race in the mock client, where New wrote a logger shared by every mock while the shutdown goroutine of a mock with a cancelled context read it
 
 0.30.4:
  - breaking: encode the Gloas Builder JSON version as a decimal string, per beacon-APIs; the number form, which only this library wrote (v0.30.0 to v0.30.3) and no beacon node sends, no longer decodes, and a missing version now fails to decode in JSON and YAML
