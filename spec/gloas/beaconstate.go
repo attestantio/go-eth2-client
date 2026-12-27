@@ -70,7 +70,7 @@ type BeaconState struct {
 	BuilderPendingPayments        []*BuilderPendingPayment            `dynssz-size:"SLOTS_PER_EPOCH*2"                               ssz-index:"41"              ssz-size:"64"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal         `ssz-index:"42"                                                ssz-type:"progressive-list"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid                `ssz-index:"43"`
-	PayloadExpectedWithdrawals    []*capella.Withdrawal               `ssz-index:"44"                                                ssz-type:"progressive-list"`
+	PayloadExpectedWithdrawals    []*capella.Withdrawal               `dynssz-max:"MAX_WITHDRAWALS_PER_PAYLOAD"                      ssz-index:"44"              ssz-max:"16"        ssz-type:"progressive-list"`
 	PTCWindow                     [][]phase0.ValidatorIndex           `dynssz-size:"(2+MIN_SEED_LOOKAHEAD)*SLOTS_PER_EPOCH,PTC_SIZE" ssz-index:"45"              ssz-size:"96,512"`
 }
 
