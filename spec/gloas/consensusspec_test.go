@@ -398,15 +398,6 @@ func TestConsensusSpecLimits(t *testing.T) {
 			}
 
 			t.Run(fmt.Sprintf("%s/%s", test.name, entry.Name()), func(t *testing.T) {
-				if test.name == "BeaconBlockBody" && entry.Name() == "deposits_over_limit" {
-					// Gloas limits the deposits of a block body to 0, and dynamic-ssz v1.4.0
-					// reads a limit of 0 as no limit, so the list carries none.
-					// dynamic-ssz v1.5.0 adds ssz-max:"empty" for such a list
-					// (https://github.com/pk910/dynamic-ssz/pull/313): remove this skip
-					// when the field is tagged with it.
-					t.Skip("a list limit of 0 needs dynamic-ssz v1.5.0")
-				}
-
 				path := filepath.Join(dir, entry.Name())
 
 				// A case without metadata is valid.
